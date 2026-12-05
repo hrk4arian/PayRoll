@@ -1,0 +1,2569 @@
+
+===== FILE: Bonus_Hakraja.bas =====
+Attribute VB_Name = "Bonus_Hakraja"
+Public Sub PrepareSalary(ByVal mAinForm As Form, Bonusmth As Integer)
+    Dim sTrsQl As String
+    Dim daynum As String
+    Dim daysum As String
+    Dim fLdnm As String
+    Dim nwfldnm As String
+    Dim N As Integer, nMth As Integer
+    Dim nPtax As String, nPf As String, nEsi As String, nmedper As Double, n_pf As String
+    Dim motdaycalc As Long, motded As Long
+    Dim hakmth As Long
+    If LdgDbf.State = 1 Then LdgDbf.Close
+    LdgDbf.Open "EmpPayRollSetup", compconn, adOpenStatic
+    With LdgDbf
+        If .EOF = False And .BOF = False Then
+            .MoveFirst
+        End If
+    End With
+    
+    Select Case CashBank
+        Case 1
+            nMth = CVal(mAinForm.Bonusmth.ItemData(mAinForm.Bonusmth.ListIndex))
+    
+        Case Else
+            nMth = CVal(mAinForm.Bonusmth.ItemData(mAinForm.Bonusmth.ListIndex) & mAinForm.cmboResigndt)
+            hakmth = CVal(14 & mAinForm.cmboResigndt)
+    End Select
+    
+    Select Case nMth
+        Case 13, 15
+            ExecCmd.CommandText = "delete from voutran where salarymth = " & nMth
+            ExecCmd.Execute
+            
+            sTrsQl = "delete from empsalarytrn where emth = " & nMth
+            ExecCmd.CommandText = sTrsQl
+            ExecCmd.Execute
+            
+            Select Case Bonusmth
+                Case 13
+                
+                    sTrsQl = "insert into EmpSalaryTrn (eldg, emth, eworkdays, esalaryamt, totalpay, ebankcd, " _
+                        & "epaytype, epfno, salarycd, fayear, paymentdate, acccode, totalwage4bonus, dept) " _
+                        & "select eldg," & nMth & ", sum(eworkdays) totwrkdays, round(sum(esalaryamt) * " _
+                        & CVal(LdgDbf!bonusper) / 100 & ",0) salaryamt, round(sum(esalaryamt) * " _
+                        & CVal(LdgDbf!bonusper) / 100 & ",0) totalpay, min(l.bankaccno), min(l.salarytype), " _
+                        & "max(l.pfno), min(l.salarycd)," & Encap(nfaYear) & "," _
+                        & ToSQLDate(mAinForm.paydate.Text) & "," & " l.accode, sum(esalaryamt), isnull(min(l.empdept),0) from EmpSalaryTrn " _
+                        & "inner join (select e.* from empmaster e inner join ledger l on e.ldgno = l.ldgno where l.maingrup <> " _
+                        & CVal(LdgDbf!dirgrpcd) & " and l.subgrup <> " & CVal(LdgDbf!dirgrpcd) & ")  as l on (empsalarytrn.eldg = l.ldgno) where " _
+                        & LdgDbf!bonus1 & " and l.resigndt is null group by eldg, accode"
+                
+                    ExecCmd.CommandText = sTrsQl
+                    ExecCmd.Execute N
+                
+                Case 15
+                    sTrsQl = "insert into EmpSalaryTrn (eldg, emth, eworkdays, esalaryamt, totalpay, ebankcd, " _
+                        & "epaytype, epfno, salarycd, fayear, paymentdate, acccode, totalwage4bonus, eadvance, dept) " _
+                        & "select getbonus.*, isnull(l.empdept,0) from getbonus15(" & Encap(nfaYear) & "," & ToSQLDate(mAinForm.paydate.Text) _
+                        & "," & CVal(LdgDbf!bonusper) / 100 & "," & nMth & "," & CVal(LdgDbf!dirgrpcd) & ") getbonus inner join " _
+                        & "(select e.* from empmaster e inner join ledger l on e.ldgno = l.ldgno where l.maingrup <> " _
+                        & CVal(LdgDbf!dirgrpcd) & " AND l.subgrup <> " & CVal(LdgDbf!dirgrpcd) & ")  as l " _
+                        & " on getbonus.ldgno = l.ldgno where l.resigndt is null"
+                        
+                    ExecCmd.CommandText = sTrsQl
+                    ExecCmd.Execute N
+                        
+                    If N > 0 Then
+                        sTrsQl = "Update empsalarytrn set totalpay = ISNULL(Esalaryamt,0)+ isnull(eadvance,0) " _
+                            & " where emth = " & nMth
+                                    
+                        ExecCmd.CommandText = sTrsQl
+                        ExecCmd.Execute N
+                    End If
+            End Select
+    
+        Case 1304, 1305, 1306, 1307, 1308, 1309
+            ExecCmd.CommandText = "delete from voutran where salarymth = " & nMth
+            ExecCmd.Execute
+            
+            sTrsQl = "delete from empsalarytrn where emth = " & nMth
+            ExecCmd.CommandText = sTrsQl
+            ExecCmd.Execute
+            
+            sTrsQl = "insert into EmpSalaryTrn (eldg, emth, eworkdays, esalaryamt, totalpay, ebankcd, " _
+                & "epaytype, epfno, salarycd, fayear, paymentdate, acccode, totalwage4bonus, dept) " _
+                & "select eldg," & nMth & ", sum(eworkdays) totwrkdays, round(sum(esalaryamt) * " _
+                & CVal(LdgDbf!bonusper) / 100 & ",0) salaryamt, round(sum(esalaryamt) * " _
+                & CVal(LdgDbf!bonusper) / 100 & ",0) totalpay, min(l.bankaccno), min(l.salarytype), " _
+                & "max(l.pfno), min(l.salarycd)," & Encap(nfaYear) & "," _
+                & ToSQLDate(mAinForm.paydate.Text) & "," & " l.accode, sum(esalaryamt), isnull(min(l.empdept),0) from EmpSalaryTrn " _
+                & "inner join (select e.* from (Select * from empmaster where month(resigndt) = " & CVal(mAinForm.cmboResigndt) & ") " _
+                & "e inner join ledger l on e.ldgno = l.ldgno where l.maingrup <> " _
+                & CVal(LdgDbf!dirgrpcd) & " or l.subgrup <> " & CVal(LdgDbf!dirgrpcd) & ")  as l on (empsalarytrn.eldg = l.ldgno) where " _
+                & LdgDbf!bonus1RESIGNED & " and l.resigndt is not null group by eldg, accode"
+        
+            ExecCmd.CommandText = sTrsQl
+            ExecCmd.Execute N
+                
+        Case 1510, 1511, 1512, 1501, 1502, 1503
+                
+            ExecCmd.CommandText = "delete from voutran where salarymth = " & nMth
+            ExecCmd.Execute
+            
+            sTrsQl = "delete from empsalarytrn where emth = " & nMth
+            ExecCmd.CommandText = sTrsQl
+            ExecCmd.Execute
+                
+            sTrsQl = "insert into EmpSalaryTrn (eldg, emth, eworkdays, esalaryamt, totalpay, ebankcd, " _
+                & "epaytype, epfno, salarycd, fayear, paymentdate, acccode, totalwage4bonus, eadvance, dept) " _
+                & "select getbonus.*, isnull(l.empdept,0) from getbonus(" & Encap(nfaYear) & "," & ToSQLDate(mAinForm.paydate.Text) _
+                & "," & CVal(LdgDbf!bonusper) / 100 & "," & nMth & "," & CVal(LdgDbf!dirgrpcd) & ") getbonus  " _
+                & "inner join (select e.* from (Select * from empmaster where month(resigndt) = " & CVal(mAinForm.cmboResigndt) & ") " _
+                & "e inner join ledger l on e.ldgno = l.ldgno where l.maingrup <> " _
+                & CVal(LdgDbf!dirgrpcd) & " AND l.subgrup <> " & CVal(LdgDbf!dirgrpcd) & ")  as l " _
+                & " on getbonus.ldgno = l.ldgno where l.resigndt is NOT null"
+                
+            ExecCmd.CommandText = sTrsQl
+            ExecCmd.Execute N
+                
+            If N > 0 Then
+                sTrsQl = "Update empsalarytrn set totalpay = ISNULL(Esalaryamt,0)+ isnull(eadvance,0) " _
+                    & " where emth = " & nMth
+                            
+                ExecCmd.CommandText = sTrsQl
+                ExecCmd.Execute N
+            End If
+    End Select
+    
+    
+    
+    If N > 0 Then
+        sTrsQl = "Update empsalarytrn set eloanamt = ISNULL(loan.netamt,0), eloaninst = " _
+            & "ROUND((esalaryamt * " & (LdgDbf!bonusloanded / 100) & "),0) from empsalarytrn " _
+            & "INNER join (select ledger.ldgno,(abs(isnull(loan.vouamt,0))) as Netamt " _
+            & "from ledger left join (select vouldgcd, sum(vouamt) as vouamt from voutran as " _
+            & "v inner join empmaster  on (v.vouldgcd = empmaster.ldgno) where voudate " _
+            & " <= " & ToSQLDate(mAinForm.paydate.Text) & " group by vouldgcd) as loan on " _
+            & "(ledger.ldgno = loan.vouldgcd) inner join empmaster on (ledger.ldgno = empmaster.ldgno) " _
+            & "where (isnull(loan.vouamt,0)) <> 0)  as loan on  (empsalarytrn.eldg " _
+            & "= loan.ldgno) where emth = " & nMth
+            
+        ExecCmd.CommandText = sTrsQl
+        ExecCmd.Execute N
+    End If
+    
+'    If N > 0 Then
+        fLdnm = (LdgDbf!incloanded) / 100
+        sTrsQl = "update empsalarytrn set eloaninst = case when (isnull(eloanamt,0) - isnull(eloaninst,0)) <= 0 then " _
+            & "isnull(eloanamt,0) else isnull(eloaninst,0) end where emth = " & nMth
+        
+        ExecCmd.CommandText = sTrsQl
+        ExecCmd.Execute N
+'    End If
+
+'    If N > 0 Then
+        sTrsQl = "update empsalarytrn set enetloanamt = (isnull(eloanamt,0) - (isnull(eloaninst,0)+ " _
+            & "isnull(eincinst,0))) Where emth = " & nMth
+        ExecCmd.CommandText = sTrsQl
+        ExecCmd.Execute N
+'    End If
+    
+'    If N > 0 Then
+        sTrsQl = "update empsalarytrn set netsalary = ((isnull(totalpay,0) - (isnull(eptax,0) + isnull(eesi,0) + " _
+            & "isnull(epf,0) + isnull(eadvance,0) + isnull(eincinst,0) + isnull(eloaninst,0) + " _
+            & "isnull(emedamt,0))))  where emth = " & nMth
+        ExecCmd.CommandText = sTrsQl
+        ExecCmd.Execute N
+'    End If
+    
+    'sTrsQl = "Update empsalarytrn set changeop = isnull(prvemp.changecl,0) from empsalarytrn inner join (select eldg, " _
+        & "isnull(changecl,0) as changecl from empsalarytrn where emth = " & Val(mAinForm.prvmth.Text) & ") as prvemp " _
+        & "on (empsalarytrn.eldg = prvemp.eldg) where emth = " & nMth & " and ebankcd = 0"
+    
+    sTrsQl = "Update empsalarytrn set changeop = 0 from empsalarytrn inner join (select eldg, " _
+        & "isnull(changecl,0) as changecl from empsalarytrn where emth = " & Val(mAinForm.prvmth.Text) & ") as prvemp " _
+        & "on (empsalarytrn.eldg = prvemp.eldg) where emth = " & nMth & " and convert(float, ebankcd) = 0"
+    
+    ExecCmd.CommandText = sTrsQl
+    ExecCmd.Execute N
+    
+    'sTrsQl = "Update empsalarytrn set salarytopay = case when ebankcd = 0 then round(isnull(changeop,0) + " _
+        & "netsalary,-1,1) else netsalary end, changecl = case when ebankcd = 0 then case when (netsalary - " _
+        & "(round(isnull(changeop,0) + netsalary,-1,1))) >0 then (netsalary - " _
+        & "(round(isnull(changeop,0) + netsalary,-1,1)))  else 0 end else 0 end where emth = " & nMth
+
+    sTrsQl = "Update empsalarytrn set salarytopay = case when ebankcd = 0 then netsalary  " _
+        & " else netsalary end, changecl = case when ebankcd = 0 then case when (netsalary - " _
+        & "(round(isnull(changeop,0) + netsalary,-1,1))) >0 then 0 else 0 end else 0 end where emth = " & nMth
+
+    ExecCmd.CommandText = sTrsQl
+    ExecCmd.Execute N
+
+'    sTrsQl = "update empsalarytrn set changecl = (netsalary - salarytopay) + isnull(changeop,0) where emth = " _
+        & nMth & " And IsNull(ebankcd, 0) = 0"
+
+'    ExecCmd.CommandText = sTrsQl
+'    ExecCmd.Execute N
+
+End Sub
+
+Public Sub PrepareHakRaja(ByVal mAinForm As Form, nMth As Integer, Prvmonth As Integer)
+    Dim sTrsQl As String
+    Dim daynum As String
+    Dim daysum As String
+    Dim fLdnm As String
+    Dim nwfldnm As String
+    Dim N As Integer
+    Dim nPtax As String, nPf As String, nEsi As String, nmedper As Double, n_pf As String
+    Dim motdaycalc As Long, motded As Long
+    If LdgDbf.State = 1 Then LdgDbf.Close
+    LdgDbf.Open "EmpPayRollSetup", compconn, adOpenStatic
+    With LdgDbf
+        If .EOF = False And .BOF = False Then
+            .MoveFirst
+        End If
+    End With
+    
+    ExecCmd.CommandText = "delete from voutran where salarymth = " & nMth
+    ExecCmd.Execute
+    
+    sTrsQl = "delete from empsalarytrn where emth = " & nMth
+    ExecCmd.CommandText = sTrsQl
+    ExecCmd.Execute N
+    
+    Select Case CashBank
+        Case 1
+            sTrsQl = "insert into EmpSalaryTrn (eldg, emth, erate, eworkdays, esalaryamt, eothrs, eotdays, " _
+                & "eotamt, totalpay, estdwrkdays, ebankcd, epaytype, epfno, prvesiamt, salarycd, fayear, " _
+                & "paymentdate, acccode, prvmthpfforhakraja, emthyr, dept, wageLimitforPF) " _
+                & "select l.ldgno," & nMth & ", L.rate, es.workdays, round(L.rate * es.workdays,0), 0,0,0," _
+                & "round(L.rate * es.workdays,0),15, l.bankaccno, l.salarytype, l.pfno, 0,l.salarycd," _
+                & Encap(nfaYear) & "," & ToSQLDate(mAinForm.paydate.Text) & "," & " l.accode, es.fpf, '" _
+                & Trim(Str(Year(mAinForm.paydate.Text))) & Trim(Mid(mAinForm.paydate.Text, 4, 2)) + _
+                Trim(Str(nMth)) & "', isnull(l.empdept,0), l.wagelimitforpf from empmaster l  " _
+                & "inner join ledger ldg on l.ldgno = ldg.ldgno left join (select * from gethakrajaopbal(" _
+                & Prvmonth & ")) es on l.ldgno = es.ldgno where ldg.maingrup <> " & CVal(LdgDbf!dirgrpcd) _
+                & " and ldg.subgrup <> " & CVal(LdgDbf!dirgrpcd) & " and isnull(resigndt,'') = ''"
+        
+        Case Else
+        
+            sTrsQl = "insert into EmpSalaryTrn (eldg, emth, erate, eworkdays, esalaryamt, eothrs, eotdays, " _
+                & "eotamt, totalpay, estdwrkdays, ebankcd, epaytype, epfno, prvesiamt, salarycd, fayear, " _
+                & "paymentdate, acccode, prvmthpfforhakraja, emthyr, dept, wageLimitforPF) " _
+                & "select l.ldgno," & nMth & ", L.rate, es.workdays, round(L.rate * es.workdays,0), 0,0,0," _
+                & "round(L.rate * es.workdays,0),15, l.bankaccno, l.salarytype, l.pfno, 0,l.salarycd," _
+                & Encap(nfaYear) & "," & ToSQLDate(mAinForm.paydate.Text) & "," & " l.accode, es.fpf, '" _
+                & Trim(Str(Year(mAinForm.paydate.Text))) & Trim(Mid(mAinForm.paydate.Text, 4, 2)) + _
+                Mid(Trim(Str(nMth)), 1, 2) & "', isnull(l.empdept,0), l.wagelimitforpf from empmaster l  " _
+                & " inner join ledger ldg on l.ldgno = ldg.ldgno left join (select ldgno, workdays- " _
+                & "ISNULL(b.eworkdays,0) workdays, fpf from gethakrajaresigned(" & Prvmonth & ")a left " _
+                & "join (select eldg, eworkdays  from EMPSALARYTRN where emth = 14) b on " _
+                & "a.ldgno = b.eldg) es on l.ldgno = es.ldgno where ldg.maingrup <> " & CVal(LdgDbf!dirgrpcd) _
+                & " and ldg.subgrup <> " & CVal(LdgDbf!dirgrpcd) & " and month(resigndt) = " _
+                & CVal(mAinForm.cmboResigndt)
+    End Select
+    
+    ExecCmd.CommandText = sTrsQl
+    ExecCmd.Execute N
+
+    sTrsQl = "Update empsalarytrn set eloanamt = ISNULL(loan.netamt,0), eloaninst = " _
+        & "ROUND((esalaryamt * " & (LdgDbf!bonusloanded / 100) & "),0) from empsalarytrn " _
+        & "INNER join (select ledger.ldgno,(abs(isnull(loan.vouamt,0))) as Netamt " _
+        & "from ledger left join (select vouldgcd, sum(vouamt) as vouamt from voutran as " _
+        & "v inner join empmaster  on (v.vouldgcd = empmaster.ldgno) where voudate " _
+        & " <= " & ToSQLDate(Date) & " group by vouldgcd HAVING SUM(VOUAMT) < 0) as loan on " _
+        & "(ledger.ldgno = loan.vouldgcd) inner join empmaster on (ledger.ldgno = empmaster.ldgno) " _
+        & "where (isnull(loan.vouamt,0)) <> 0)  as loan on  (empsalarytrn.eldg " _
+        & "= loan.ldgno) where emth = " & nMth
+
+    ExecCmd.CommandText = sTrsQl
+    ExecCmd.Execute N
+
+    
+'    If N > 0 Then
+        'nPtax = GetData("Select sign from emptaxcalc where taxcd = " & LdgDbf!ptaxcd, opensql, "sign")
+        nPf = GetData("Select sign from emptaxcalc where taxcd = " & LdgDbf!pfcd, opensql, "sign")
+        'nEsi = GetData("Select sign from emptaxcalc where taxcd = " & LdgDbf!esicd, opensql, "sign")
+        n_pf = GetData("Select sign from emptaxcalc where taxcd = 999", opensql, "sign")
+        
+        sTrsQl = "update empsalarytrn set eptax = 0,eesi = 0,epf = " _
+            & nPf & ",pf = " & n_pf & ",eadvance = 0 from  empsalarytrn where emth = " _
+            & nMth
+        
+        ExecCmd.CommandText = sTrsQl
+        ExecCmd.Execute N
+'    End If
+    
+'    If N > 0 Then
+        fLdnm = (LdgDbf!pf) / 100
+        sTrsQl = "Update empsalarytrn set fpf = (epf - pf) Where emth = " & nMth
+        ExecCmd.CommandText = sTrsQl
+        ExecCmd.Execute N
+'    End If
+    
+'    If N > 0 Then
+        'strsql = "update empsalarytrn set fpf = case when (prvmthpfforhakraja + fpf) <= " & CVal(LdgDbf!fpfmaxlimit) _
+            & " then fpf else case when " & CVal(LdgDbf!fpfmaxlimit) & " - (prvmthpfforhakraja + fpf) <= 0 then 0 " _
+            & "else " & CVal(LdgDbf!fpfmaxlimit) & " - (prvmthpfforhakraja + fpf) end end where emth = " & nMth
+
+        'If nMth = 14 Then
+            sTrsQl = "update empsalarytrn set fpf = case when (prvmthpfforhakraja + fpf) <= " & CVal(LdgDbf!fpfmaxlimit) _
+                & " then fpf else case when " & CVal(LdgDbf!fpfmaxlimit) & " - (prvmthpfforhakraja + fpf) <= 0 then  " _
+                & CVal(LdgDbf!fpfmaxlimit) & " - (prvmthpfforhakraja) " _
+                & "else " & CVal(LdgDbf!fpfmaxlimit) & " - (prvmthpfforhakraja + fpf) end end where emth = " & nMth
+        
+            ExecCmd.CommandText = sTrsQl
+            ExecCmd.Execute N
+        'End If
+'    End If
+    
+'    If N > 0 Then
+        sTrsQl = "update empsalarytrn set pf = epf - fpf where emth = " & nMth
+        ExecCmd.CommandText = sTrsQl
+        ExecCmd.Execute N
+'    End If
+    
+'    If N > 0 Then
+        fLdnm = (LdgDbf!incloanded) / 100
+        sTrsQl = "update empsalarytrn set eloaninst = case when (isnull(eloanamt,0) - isnull(eloaninst,0)) <= 0 then " _
+            & "isnull(eloanamt,0) else isnull(eloaninst,0) end where emth = " & nMth
+        
+        ExecCmd.CommandText = sTrsQl
+        ExecCmd.Execute N
+    'End If
+
+    'If N > 0 Then
+        sTrsQl = "update empsalarytrn set eincinst = case when round(isnull(eotamt,0) * " _
+        & Val(fLdnm) & ",0) > (isnull(eloanamt,0) - isnull(eloaninst,0)) then  " _
+        & "(isnull(eloanamt,0) - isnull(eloaninst,0)) else round(isnull(eotamt,0) * " _
+        & Val(fLdnm) & ",0) end where (isnull(eloanamt,0) - isnull(eloaninst,0)) > 0 and emth =" & nMth
+        ExecCmd.CommandText = sTrsQl
+        ExecCmd.Execute N
+    'End If
+
+    'If N > 0 Then
+        sTrsQl = "update empsalarytrn set enetloanamt = (isnull(eloanamt,0) - (isnull(eloaninst,0)+ " _
+            & "isnull(eincinst,0))) Where emth = " & nMth
+        ExecCmd.CommandText = sTrsQl
+        ExecCmd.Execute N
+    'End If
+    
+    'If N > 0 Then
+        sTrsQl = "update empsalarytrn set netsalary = ((isnull(totalpay,0) - (isnull(eptax,0) + isnull(eesi,0) + " _
+            & "isnull(epf,0) + isnull(eadvance,0) + isnull(eincinst,0) + isnull(eloaninst,0) + " _
+            & "isnull(emedamt,0))))  where emth = " & nMth
+        ExecCmd.CommandText = sTrsQl
+        ExecCmd.Execute N
+    'End If
+    
+    sTrsQl = "Update empsalarytrn set changeop = isnull(prvemp.changecl,0) from empsalarytrn inner join (select eldg, " _
+        & "isnull(changecl,0) as changecl from empsalarytrn where emth = " & Prvmonth & ") as prvemp " _
+        & "on (empsalarytrn.eldg = prvemp.eldg) where emth = " & nMth & " and convert(float, ebankcd) = 0"
+    ExecCmd.CommandText = sTrsQl
+    ExecCmd.Execute N
+    
+    
+    sTrsQl = "Update empsalarytrn set salarytopay = case when convert(float, ebankcd)= 0 then round(isnull(changeop,0) + " _
+        & "netsalary,-1,1) else netsalary end, changecl = case when convert(float, ebankcd) = 0 then case when (netsalary - " _
+        & "(round(isnull(changeop,0) + netsalary,-1,1))) >0 then (netsalary - " _
+        & "(round(isnull(changeop,0) + netsalary,-1,1))) else 0 end else 0 end where emth = " & nMth
+
+    ExecCmd.CommandText = sTrsQl
+    ExecCmd.Execute N
+    
+    
+    sTrsQl = "update empsalarytrn set changecl = (netsalary - salarytopay) + isnull(changeop,0) where emth = " _
+        & nMth & " And convert(float, ebankcd) = 0"
+
+    ExecCmd.CommandText = sTrsQl
+    ExecCmd.Execute N
+
+
+    sTrsQl = "UPDATE EMPSALARYTRN SET DIR = 1 FROM EMPSALARYTRN WHERE ELDG IN (SELECT A.eldg FROM " _
+        & "EMPSALARYTRN A INNER JOIN Ledger L ON A.ELDG = L.LDGNO INNER JOIN EmpPayRollSetup C ON L.SUBGRUP = " _
+        & "C.dirgrpcd WHERE emth = " & nMth & ") AND EMTH = " & nMth
+
+    ExecCmd.CommandText = sTrsQl
+    ExecCmd.Execute N
+
+End Sub
+
+
+===== FILE: Cash.bas =====
+Attribute VB_Name = "Cash"
+Public Sub FillCshEntry(ByVal frm As Form)
+    Dim sTrsQl As String
+    Dim DbfTemp As ADODB.Recordset
+    Dim isTds As Boolean
+    Dim fRow As Integer
+    Set DbfTemp = New ADODB.Recordset
+    
+    sTrsQl = "select * from empmedvoutran where vousr = " & vou_sr _
+     & " and voudate between " & ToSQLDate(CmpFrDt_) & " and " & ToSQLDate(CmpToDt_) & "  Order by vousrno"
+    DbfTemp.Open sTrsQl, compconn, adOpenStatic
+    With DbfTemp
+       If .EOF = False And .BOF = False Then
+          .MoveFirst
+          frm.M_SRNO.text = !vouno
+          frm.m_voudate = Format(!voudate, "dd/mm/yyyy")
+          frm.m_ldgno.text = !vouldgcd
+          frm.BankAccNo.text = !vouconcd
+          frm.Label1(0).Caption = GetData("select ldgname from ledger where ldgno = " & !vouconcd, _
+            opensql, "ldgname")
+          frm.m_BillNo.text = !VouRef
+          If IsDate(!vourefdate) Then frm.m_BillDate.text = !vourefdate
+          frm.m_salpurcd.text = !purtaxcd
+
+          If !vouamt > 0 Then
+             frm.m_cramt.text = Abs(!vouamt)
+          Else
+             frm.m_dramt.text = Abs(!vouamt)
+          End If
+          frm.m_vounarr.text = !vounarr
+          frm.m_tdsCode.text = IIf(IsNull(!tdscode), 0, !tdscode)
+          frm.m_empcd.text = Val(cHeckNull(!empcd))
+          Select Case CmpId_
+            Case 3
+                frm.NameCmbo = !vounarr & ""
+            Case Else
+                frm.NameCmbo = GetData("select name from empmastersub where srno = " & CVal(!empsrno) _
+                  & " and ldgno = " & CVal(!empcd), opensql, "name")
+          End Select
+          .MoveNext
+          Do While Not .EOF
+             fRow = frm.Grupflx.FindRow(!vouldgcd, 0, 3, False, True)
+             If fRow <> -1 Then
+                isTds = False
+                frm.Grupflx.Cell(flexcpText, fRow, 1) = !vousaltax
+                frm.Grupflx.Cell(flexcpText, fRow, 2) = Abs(!vouamt)
+             End If
+             .MoveNext
+          Loop
+          .Close
+       End If
+       
+       If DbfTemp.State = 1 Then DbfTemp.Close
+       sTrsQl = "select ldgname, acccode from ledger where ldgno = " & Val(frm.m_ldgno.text)
+       DbfTemp.Open sTrsQl, compconn, adOpenStatic
+       With DbfTemp
+          If .EOF = False And .BOF = False Then
+             .MoveFirst
+             frm.m_Acccode.text = !acccode
+             frm.m_ldgname.text = !ldgname
+             .Close
+          End If
+       End With
+       
+       If Val(frm.m_empcd.text) > 0 Then
+            If DbfTemp.State = 1 Then DbfTemp.Close
+            sTrsQl = "select acccode, ldgname from ledger where ldgno = " & Val(frm.m_empcd.text)
+            DbfTemp.Open sTrsQl, compconn, adOpenStatic
+            With DbfTemp
+                If .EOF = False And .BOF = False Then
+                    .MoveFirst
+                    frm.m_empname.text = !ldgname
+                    frm.m_empCode.text = !acccode
+                    .Close
+                End If
+            End With
+       End If
+       
+       If Val(frm.m_salpurcd.text) > 0 Then
+            If DbfTemp.State = 1 Then DbfTemp.Close
+            sTrsQl = "select acccode, ldgname from ledger where ldgno = " & Val(frm.m_salpurcd.text)
+            DbfTemp.Open sTrsQl, compconn, adOpenStatic
+            With DbfTemp
+                If .EOF = False And .BOF = False Then
+                    .MoveFirst
+                    frm.m_PurCode.text = !acccode
+                    frm.m_salpurtxt.text = !ldgname
+                    .Close
+                End If
+            End With
+       End If
+    End With
+
+    sTrsQl = "select empmedvoutran.*, ledger.ldgname, ledgern.tdsamount as tdsamount, " & _
+       "ledger.taxtype as taxtype, ledger.taxcalcmethod as taxcalcmethod from empmedvoutran" & _
+       " inner join ledger on (empmedvoutran.vouldgcd = ledger.ldgno) " & _
+       " inner join ledgern on (empmedvoutran.tdscode = ledgern.ldgno) " & _
+       " where banksrno = " & vou_sr & " Order by empmedvoutran.vousrno"
+    
+    If DbfTemp.State = 1 Then DbfTemp.Close
+    DbfTemp.Open sTrsQl, compconn, adOpenStatic
+    With DbfTemp
+       If .EOF = False And .BOF = False Then
+          .MoveFirst
+          Filldata = True
+          frm.tdsflx.Rows = frm.tdsflx.FixedRows
+          frm.mSetGrupFlxTDS 'fRm
+          frm.m_tdsCode.text = IIf(IsNull(!tdscode), 0, !tdscode)
+          frm.m_tdsper.text = Val(!vousaltax)
+          frm.m_tdsCd.text = Val(!vouldgcd)
+          frm.m_tdsamount.text = Val(!tdsamount)
+          frm.m_dramt.text = Val(frm.m_dramt.text) + Abs(Val(!vouamt))
+          frm.tdsflx.Enabled = True
+          frm.tdsflx.Editable = flexEDKbdMouse
+          isTds = True
+          Do While Not .EOF
+             frm.tdsflx.AddItem ""
+             frm.tdsflx.Select frm.tdsflx.Rows - 1, 0
+             frm.tdsflx.Cell(flexcpText, frm.tdsflx.RowSel, 0) = !ldgname
+             frm.tdsflx.Cell(flexcpText, frm.tdsflx.RowSel, 1) = Val(!vousaltax)
+             frm.tdsflx.Cell(flexcpText, frm.tdsflx.RowSel, 2) = Val(IIf(IsNull(!tdsamount), 0, !tdsamount))
+             If !vouamt > 0 Then
+                frm.tdsflx.Cell(flexcpText, frm.tdsflx.RowSel, 3) = Abs(Val(!vouamt))
+             Else
+                frm.tdsflx.Cell(flexcpText, frm.tdsflx.RowSel, 4) = Abs(Val(!vouamt))
+             End If
+             frm.tdsflx.Cell(flexcpText, frm.tdsflx.RowSel, 5) = !vounarr & ""
+             frm.tdsflx.Cell(flexcpText, frm.tdsflx.RowSel, 7) = Val(!vouldgcd)
+             frm.tdsflx.Cell(flexcpText, frm.tdsflx.RowSel, 8) = !taxtype & ""
+             frm.tdsflx.Cell(flexcpText, frm.tdsflx.RowSel, 9) = !taxcalcmethod & ""
+             .MoveNext
+          Loop
+          Filldata = False
+       End If
+       .Close
+    End With
+End Sub
+Public Function GetLastCshSr() As Long
+   Dim sTrsQl As String
+   Dim GetLastSrDbf As ADODB.Recordset
+   Set GetLastSrDbf = New ADODB.Recordset
+   sTrsQl = "Select max(isnull(vouno,0)) as MaxVou from empmedvoutran where voutypnum = 2 " _
+    & " and voudate between " & ToSQLDate(CmpFrDt_) & " and " & ToSQLDate(CmpToDt_)
+   GetLastSrDbf.Open sTrsQl, compconn, adOpenStatic
+   With GetLastSrDbf
+      If .EOF = False And .BOF = False Then
+         .MoveFirst
+         GetLastCshSr = IIf(IsNull(!maxvou), 0, !maxvou) + 1
+      Else
+         GetLastCshSr = 1
+      End If
+      .Close
+   End With
+   If GetLastSrDbf.State = 1 Then GetLastSrDbf.Close
+   Set GetLastSrDbf = Nothing
+End Function
+Public Sub SaveCshData(frm As Form, isTds As Boolean)
+    
+    Dim sTrsQl As String
+    Dim LdgSql As String
+    Dim mthfld As String
+    Dim mUniQsrno As Long
+    Dim PurAmt As Currency
+    Dim LdgUpDbf As ADODB.Command
+    Dim cramt As Currency, dramt As Currency
+    Dim tdsCr As Currency, tdsDr As Currency
+    Dim debitcredit As String
+    Dim DrCrAmount As Currency
+    Dim JrnSrNo As Long
+    Dim I As Integer
+    Dim PostAcc As Long
+    Dim mLdgMailAdd As String
+    Dim mldgmailname As String
+    Dim mldgstno As String
+    Dim mldgcstno As String, nVounarr As String
+    Set LdgUpDbf = New ADODB.Command
+    LdgUpDbf.ActiveConnection = compconn
+    cramt = 0#
+    dramt = 0#
+    tdsCr = 0#
+    tdsDr = 0#
+    DrCrAmount = 0#
+    
+    
+    If CreateNewCmp = False Then UpDateCshLdgBal LdgUpDbf
+    If CreateNewCmp = True Then frm.M_SRNO.text = Cash.GetLastCshSr
+    
+
+    If CmpId_ = 3 Then
+        nVounarr = frm.NameCmbo
+    Else
+        nVounarr = ""
+    End If
+
+    If Val(frm.m_cramt.text) > 0 Then
+       debitcredit = "Cr."
+       DrCrAmount = FormatNumber(frm.m_cramt.text, 2, vbFalse, vbFalse, vbFalse) - cramt
+    Else
+       debitcredit = "Dr."
+       DrCrAmount = "-" & FormatNumber(frm.m_dramt.text, 2, vbFalse, vbFalse, vbFalse) - dramt
+    End If
+
+    sTrsQl = "insert into empmedvoutran (vouno, vouref, vourefdate,  voudate, voutype, voutypnum, vldgcode, " _
+        & "vouldgcd, vouconcd, voudrcr, vouamt, vounarr, purtaxcd, tdscode,empcd, empsrno)" _
+        & " values (" & CVal(frm.M_SRNO.text) & "," _
+        & Encap(frm.m_BillNo.text) & "," & ToSQLDate(frm.m_BillDate.text) & "," _
+        & ToSQLDate(frm.m_voudate.text) & "," & Encap(vType) & "," & CVal(Vouindex) & "," _
+        & CVal(FormatNumber(frm.m_ldgno.text, 0, vbFalse, vbFalse, vbFalse)) & "," _
+        & CVal(FormatNumber(frm.m_ldgno.text, 0, vbFalse, vbFalse, vbFalse)) & "," _
+        & CVal(FormatNumber(frm.BankAccNo.text, 0, vbFalse, vbFalse, vbFalse)) & "," _
+        & Encap(debitcredit) & "," & DrCrAmount & "," _
+        & Encap(nVounarr) & "," & CVal(frm.m_salpurcd.text) & "," & CVal(frm.m_tdsCode.text) _
+        & "," & CVal(frm.m_empcd.text) & "," & IIf(frm.NameCmbo.ListIndex = -1, 0, frm.NameCmbo.ListIndex) & ")"
+    LdgUpDbf.CommandText = sTrsQl
+    LdgUpDbf.Execute
+   
+    mUniQsrno = Val(GetData("Select Vousrno from empmedvoutran where vouldgcd = " & Val(frm.m_ldgno.text) _
+      & " and vouconcd = " & Val(frm.BankAccNo.text) & " and vouno = " & Val(frm.M_SRNO.text) _
+      & " and voutypnum = " & Vouindex, opensql, "vousrno"))
+
+    sTrsQl = "Update empmedvoutran set Vousr = " & mUniQsrno & " where vousrno = " & mUniQsrno
+    LdgUpDbf.CommandText = sTrsQl
+    LdgUpDbf.Execute
+        
+    If Val(frm.m_cramt.text) > 0 Then
+        debitcredit = "Dr."
+        DrCrAmount = "-" & FormatNumber(frm.m_cramt.text, 2, vbFalse, vbFalse, vbFalse) - cramt
+    Else
+            debitcredit = "Cr."
+        DrCrAmount = FormatNumber(frm.m_dramt.text, 2, vbFalse, vbFalse, vbFalse) - cramt
+    End If
+
+    sTrsQl = "insert into empmedvoutran (vousr, vouno, vouref, vourefdate, voudate, voutype, voutypnum, vldgcode, " _
+        & "vouldgcd, vouconcd, voudrcr, vouamt, vounarr, purtaxcd, tdscode)" _
+        & " values (" & mUniQsrno & "," & Val(frm.M_SRNO.text) _
+        & ",'" & frm.m_BillNo.text & "'," & ToSQLDate(frm.m_BillDate.text) & "," _
+        & ToSQLDate(frm.m_voudate.text) & ",'" & vType & "'," & Vouindex & "," _
+        & FormatNumber(frm.m_ldgno.text, 0, vbFalse, vbFalse, vbFalse) & "," _
+        & FormatNumber(frm.BankAccNo.text, 0, vbFalse, vbFalse, vbFalse) & "," _
+        & FormatNumber(frm.m_ldgno.text, 0, vbFalse, vbFalse, vbFalse) & ",'" _
+        & debitcredit & "'," & DrCrAmount & "," _
+        & Encap(nVounarr) & "," & Val(frm.m_salpurcd.text) & "," & Val(frm.m_tdsCode.text) & ")"
+
+    LdgUpDbf.CommandText = sTrsQl
+    LdgUpDbf.Execute
+End Sub
+Private Sub ReplConCd()
+    Dim crtyp As String
+    Dim LDG1 As Long, LDG2 As Long, I As Integer
+    
+    With CashTran.Grupflx
+       For I = .FixedRows To .Rows - 1
+          If I = .FixedRows Then
+             If LDG1 = 0 Then
+                LDG1 = .ValueMatrix(I, 7)
+             End If
+          Else
+             If LDG2 = 0 Then
+                LDG2 = .ValueMatrix(I, 7)
+             End If
+          End If
+       Next
+       
+       For I = .FixedRows To .Rows - 1
+          If I = .FixedRows Then
+             .Cell(flexcpText, I, 6) = LDG2
+          Else
+             .Cell(flexcpText, I, 6) = LDG1
+          End If
+       Next
+    End With
+End Sub
+Private Sub ReplConCdTds()
+    Dim crtyp As String
+    Dim LDG1 As Long, LDG2 As Long, I As Integer
+    
+    With CashTran.tdsflx
+       For I = .FixedRows To .Rows - 1
+          If I = .FixedRows Then
+             If LDG1 = 0 Then
+                LDG1 = .ValueMatrix(I, 7)
+             End If
+          Else
+             If LDG2 = 0 Then
+                LDG2 = .ValueMatrix(I, 7)
+             End If
+          End If
+       Next
+       
+       For I = .FixedRows To .Rows - 1
+          If I = .FixedRows Then
+             .Cell(flexcpText, I, 6) = LDG2
+          Else
+             .Cell(flexcpText, I, 6) = LDG1
+          End If
+       Next
+    End With
+End Sub
+Public Sub UpDateCshLdgBal(ByVal BankDbf As ADODB.Command)
+   Dim sTrsQl As String
+   Dim LdgSql As String
+   Dim mthfld As String
+   Dim LdgUpDb As ADODB.Recordset
+   Set LdgUpDb = New ADODB.Recordset
+   Set BankDbf.ActiveConnection = compconn
+      
+   sTrsQl = "delete from empmedvoutran where vousr = " & vou_sr & " or banksrno = " & vou_sr
+   BankDbf.CommandText = sTrsQl
+   BankDbf.Execute
+
+End Sub
+
+Public Function SaveCashData(frm As Form) As Long
+
+    Dim sTrsQl As String
+    Dim LdgSql As String
+    Dim mthfld As String
+    Dim mUniQsrno As Long
+    Dim PurAmt As Currency
+    Dim cramt As Currency, dramt As Currency
+    Dim tdsCr As Currency, tdsDr As Currency
+    Dim debitcredit As String
+    Dim DrCrAmount As Currency
+    Dim JrnSrNo As Long
+    Dim I As Integer
+    Dim PostAcc As Long
+    Dim mLdgMailAdd As String
+    Dim mldgmailname As String
+    Dim mldgstno As String
+    Dim mldgcstno As String, nVounarr As String
+    cramt = 0#
+    dramt = 0#
+    tdsCr = 0#
+    tdsDr = 0#
+    DrCrAmount = 0#
+
+    
+    frm.M_SRNO.text = Cash.GetLastCshSr
+
+    If Val(frm.m_subamt.text) > 0 Then
+       debitcredit = "Dr."
+       DrCrAmount = "-" & FormatNumber(frm.m_subamt.text, 2, vbFalse, vbFalse, vbFalse) - dramt
+    End If
+    
+    If CmpId_ = 3 Then
+        nVounarr = frm.NameCmbo
+    Else
+        nVounarr = ""
+    End If
+    
+    sTrsQl = "insert into empmedvoutran (vouno, vouref, vourefdate,  voudate, voutype, voutypnum, vldgcode, " _
+        & "vouldgcd, vouconcd, voudrcr, vouamt, vounarr, purtaxcd, tdscode,empcd, empsrno)" _
+        & " values (" & Val(frm.M_SRNO.text) & ",'" _
+        & frm.m_pono.text & "'," & ToSQLDate(frm.m_podate.text) & "," _
+        & ToSQLDate(frm.m_entdate.text) & ",'CSH',2," _
+        & FormatNumber(frm.m_ldgno.text, 0, vbFalse, vbFalse, vbFalse) & "," _
+        & FormatNumber(frm.m_ldgno.text, 0, vbFalse, vbFalse, vbFalse) & "," _
+        & FormatNumber(frm.m_cashcd.Caption, 0, vbFalse, vbFalse, vbFalse) & ",'" _
+        & debitcredit & "'," & DrCrAmount & "," & Encap(nVounarr) & "," _
+        & CVal(frm.doccd.text) & ",0," & CVal(frm.empcd.text) _
+        & "," & IIf(frm.NameCmbo.ListIndex = -1, 0, frm.NameCmbo.ItemData(frm.NameCmbo.ListIndex)) & ")"
+    ExecCmd.CommandText = sTrsQl
+    ExecCmd.Execute
+   
+    mUniQsrno = Val(GetData("Select Vousrno from empmedvoutran where vouldgcd = " & Val(frm.m_ldgno.text) _
+      & " and vouconcd = " & CVal(frm.m_cashcd.Caption) & " and vouno = " & Val(frm.M_SRNO.text) _
+      & " and voutypnum = 2", MainLdgDbf, "vousrno"))
+
+    sTrsQl = "Update empmedvoutran set Vousr = " & mUniQsrno & " where vousrno = " & mUniQsrno
+    ExecCmd.CommandText = sTrsQl
+    ExecCmd.Execute
+    
+    
+    If Val(frm.m_subamt.text) > 0 Then
+        debitcredit = "Cr."
+        DrCrAmount = FormatNumber(frm.m_subamt.text, 2, vbFalse, vbFalse, vbFalse) - cramt
+    End If
+
+    sTrsQl = "insert into empmedvoutran (vousr, vouno, vouref, vourefdate, voudate, voutype, voutypnum, vldgcode, " _
+        & "vouldgcd, vouconcd, voudrcr, vouamt, vounarr, purtaxcd, tdscode)" _
+        & " values (" & mUniQsrno & "," & Val(frm.M_SRNO.text) _
+        & ",'" & frm.m_pono.text & "'," & ToSQLDate(frm.m_podate.text) & "," _
+        & ToSQLDate(frm.m_entdate) & ",'CSH',2," _
+        & FormatNumber(frm.m_ldgno.text, 0, vbFalse, vbFalse, vbFalse) & "," _
+        & FormatNumber(frm.m_cashcd.Caption, 0, vbFalse, vbFalse, vbFalse) & "," _
+        & FormatNumber(frm.m_ldgno.text, 0, vbFalse, vbFalse, vbFalse) & ",'" _
+        & debitcredit & "'," & DrCrAmount & "," _
+        & "''," & CVal(frm.doccd.text) & ",0" & ")"
+
+    ExecCmd.CommandText = sTrsQl
+    ExecCmd.Execute
+    SaveCashData = mUniQsrno
+End Function
+
+
+
+
+===== FILE: ClassFunc.bas =====
+Attribute VB_Name = "Func"
+Option Explicit
+Public DateChr As String
+Public hdctrl As PictureBox
+Public vBpAth As String
+Public CmpFile As String
+Public CmpFilePrvYr As String
+Public hostname As String
+Public LoginSucceeded  As Boolean
+Public Cmpname_ As String
+Public CmpAdd_ As String
+Public CmpCity_ As String
+Public CmpStno_ As String
+Public CmpCstno_ As String
+Public CmpCurr_ As String
+Public CmpEpfNo_ As String
+Public CmpId_ As Double
+Public CmpEsicNo_ As String
+Public vType As String
+Public toTmthCr() As String
+Public toTmthDr() As String
+Public ldgDrCr As String
+Public SpecialChar As String
+Public TypeOfDuty As String
+Public TypeOfTax As String
+Public TypeOfRet As String
+Public FileName1 As String
+Public FileName2 As String
+Public FileName3 As String
+Public GetText As String
+Public SalesPath As String
+Public nfaYear As String
+Public GuestLogin As Boolean
+Public LOCALTCP As String
+Public DataFreeze As Boolean
+Public password As String, AccDbf As String, Maindbf As String
+Public userId As String, ServerName As String, FoxPath As String
+Public SystemDefaultDateFormat As String
+Public ReportDir As String
+Public compconn As ADODB.Connection
+Public FoxConn As ADODB.Connection
+Public oPenDbf As ADODB.Recordset
+Public opensql As ADODB.Recordset
+Public MainLdgDbf As ADODB.Recordset
+Public LdgDbf As ADODB.Recordset
+Public ExecCmd As ADODB.Command
+Public strStream As ADODB.Stream
+Public CmpRowHgt As Integer
+Public EmpDirGrpCd As Long
+Public vou_sr As Long
+Public acctcode As Long
+Public hText As Long
+Public xText As Long
+Public vouldgcd1 As Long
+Public vouldgcd2 As Long
+
+Public SuperUser As Integer
+Public Pubuserid As String
+Public CmpSr_ As Integer
+Public Vouindex As Integer
+Public CashBank As Integer
+Public LdgMaxLen As Integer
+
+Public CmpFrDt_ As Date
+Public CmpToDt_ As Date
+Public ldgdTfrm As Date
+Public ldgdTto As Date
+
+Public IsAuthorise As Boolean
+Public CreateNewCmp As Boolean
+Public IsBillWise As Boolean
+Public IsRoundBillAmt As Boolean
+Public IsAccountsOnly As Boolean
+Public iSfromLdg As Boolean
+Public DisPlayOnly As Boolean
+Public Filldata As Boolean
+Public isTds As Boolean
+Public isFromP_L As Boolean
+Public AddfromEdit As Boolean
+Public AddfromPayroll As Boolean
+Public MasterDbf As String
+Public CmpChqFoot_  As String
+
+Public PandL As Currency
+Public m_wind As CRPEAuto.Window
+
+Public Declare Function GetFocus Lib "user32" () As Long
+Public Declare Function CreateCaret Lib "user32" (ByVal hwnd As Long, ByVal hBitmap As Long, ByVal nWidth As Long, ByVal nHeight As Long) As Long
+Public Declare Function ShowCaret Lib "user32" (ByVal hwnd As Long) As Long
+
+Private Const LOCALE_SSHORTDATE = &H1F
+Private Const WM_SETTINGCHANGE = &H1A
+'same as the old WM_WININICHANGE
+Private Const HWND_BROADCAST = &HFFFF&
+Private Const LOCALE_SDATE = &H1D
+
+Private Declare Function SetLocaleInfo Lib "KERNEL32" Alias _
+    "SetLocaleInfoA" (ByVal Locale As Long, ByVal LCType As _
+    Long, ByVal lpLCData As String) As Boolean
+
+Private Declare Function PostMessage Lib "user32" Alias _
+    "PostMessageA" (ByVal hwnd As Long, ByVal wMsg As Long, _
+    ByVal wParam As Long, ByVal lParam As Long) As Long
+
+Private Declare Function GetSystemDefaultLCID Lib "KERNEL32" _
+    () As Long
+
+Private Declare Function GetLocaleInfo Lib "KERNEL32" Alias _
+    "GetLocaleInfoA" (ByVal Locale As Long, ByVal LCType As _
+    Long, ByVal lpLCData As String, ByVal cchData As Long) _
+    As Long
+Private Declare Function GetUserDefaultLCID Lib "KERNEL32" () As Long
+Public oldwidth As Single, oldheight As Single, _
+newwidth As Single, newheight As Single, iSNetWorked As Boolean
+
+
+'Const VK_H = 72
+'Const VK_E = 69
+'Const VK_L = 76
+'Const VK_O = 79
+'Const KEYEVENTF_KEYUP = &H2
+'Const INPUT_MOUSE = 0
+'Const INPUT_KEYBOARD = 1
+'Const INPUT_HARDWARE = 2
+'
+'Private Type MOUSEINPUT
+'dx As Long
+'dy As Long
+'mouseData As Long
+'dwFlags As Long
+'time As Long
+'dwExtraInfo As Long
+'End Type
+'
+'Private Type KEYBDINPUT
+'wVk As Integer
+'wScan As Integer
+'dwFlags As Long
+'time As Long
+'dwExtraInfo As Long
+'End Type
+'
+'Private Type HARDWAREINPUT
+'uMsg As Long
+'wParamL As Integer
+'wParamH As Integer
+'End Type
+'
+'Private Type GENERALINPUT
+'dwType As Long
+'xi(0 To 23) As Byte
+'End Type
+'
+'Private Declare Function SendInput Lib "user32.dll" (ByVal nInputs As Long, pInputs As GENERALINPUT, ByVal cbSize As Long) As Long
+
+
+Public Sub SetConnection(ByVal mainmnu As Form)
+    'DateChr = Mid(Date, 3, 1)
+    ChangeDateFormat
+    Dim I As Integer
+    For I = 1 To Len(Date)
+        If InStr("0123456789", Mid(Date, I, 1)) = 0 Then
+            DateChr = Mid(Date, I, 1)
+            Exit For
+        End If
+    Next
+    
+    Set compconn = New ADODB.Connection
+    Set oPenDbf = New ADODB.Recordset
+    Set opensql = New ADODB.Recordset
+    Set MainLdgDbf = New ADODB.Recordset
+    Set LdgDbf = New ADODB.Recordset
+    Dim IniReaderObj As IniFileReader.clsIniFile
+    Set IniReaderObj = New IniFileReader.clsIniFile
+    Set ExecCmd = New ADODB.Command
+    IniReaderObj.File = App.Path & "\ODBCINI.INI"
+    
+    ServerName = IniReaderObj.GetValue("ERP", "SERVERNAME") ''' INSTEAD OF SERVERNAME IP ADDRESS "192.168.0.250" ' CAN BE USED
+        
+    Load frmTcpTable
+    Unload frmTcpTable
+    'ServerName = LOCALTCP
+    
+    Maindbf = IniReaderObj.GetValue("ERP", "DatabaseMain")
+    AccDbf = IniReaderObj.GetValue("ERP", "DatabaseMain")
+    SalesPath = IniReaderObj.GetValue("ERP", "Databasename")
+    userId = IniReaderObj.GetValue("ERP", "UserName")
+    MasterDbf = IniReaderObj.GetValue("ERP", "MasterDbf")
+    password = IniReaderObj.GetValue("ERP", "Password")
+    Set FoxConn = New ADODB.Connection
+    
+    MainLdgDbf.CursorLocation = adUseClient
+    vBpAth = vb.App.Path
+    compconn.Open "Provider=SQLOLEDB.1;Password=" & password & ";User ID=" _
+     & userId & ";Initial Catalog=" & AccDbf & ";Data Source = " & ServerName
+    compconn.Execute "set dateformat dmy"
+     
+    CmpRowHgt = mainmnu.AcHelpGrp.RowHeight(0)
+    
+    'CmpRowHgt = MainMenu.AcHelpGrp.RowHeight(0)
+    'FoxConn.Open "Provider=Microsoft.Jet.OLEDB.4.0;Data Source= " & vBpAth & "\payroll.mdb;Persist Security Info=False"
+    hostname = UCase(GetData("select host_name() hostname", opensql, "hostname") & "")
+End Sub
+Public Sub OpenDbfConnection(ByVal DbfConnect As String)
+   If oPenDbf.State = 1 Then oPenDbf.Close
+   oPenDbf.Open DbfConnect, compconn, adOpenDynamic, adLockOptimistic
+End Sub
+Public Sub ShapeCursor()
+    hText = GetFocus()
+    Call CreateCaret(hText, 0, 8, 14)
+    xText = ShowCaret(hText)
+End Sub
+
+Public Sub CloseSetConnection(DataClose As Recordset)
+  If DataClose.State = 1 Then
+     DataClose.Close
+  End If
+End Sub
+Function Proper(ByVal InputText As String, KeyVal As Integer, cUrPos As Integer) As String
+   If (KeyVal >= 97 And KeyVal <= 122) Or (KeyVal >= 48 And KeyVal <= 57) _
+   Or KeyVal = 32 Or KeyVal = 45 Or _
+      KeyVal = 46 Then
+      Dim TxtLen As Integer
+      Dim OutputTxt As String
+   
+      If Len(InputText) = 0 Then
+        OutputTxt = OutputTxt & UCase(Chr(KeyVal))
+      Else
+        Dim KeyStroke As Integer
+        If cUrPos > 0 Then
+           KeyStroke = Asc(Mid(InputText, cUrPos, 1))
+        Else
+           KeyStroke = Asc(InputText)
+        End If
+        Select Case KeyStroke
+        Case 32, 45, 46
+           OutputTxt = OutputTxt & UCase(Chr(KeyVal))
+        Case Else
+           OutputTxt = OutputTxt & LCase(Chr(KeyVal))
+        End Select
+      End If
+      Proper = OutputTxt
+   End If
+End Function
+Function QuitMsg() As Boolean
+   If MsgBox("Quit", 289, "Application Exit") = vbOK Then
+     QuitMsg = True
+   Else
+      QuitMsg = False
+   End If
+End Function
+Function NextField(ByVal IntKey As Integer, Optional ByVal text As Variant)
+    On Error Resume Next
+    If IntKey = 13 Then
+        SendKeys "{TAB}"
+    End If
+End Function
+Function CheckEof(ByVal CurrDbf As Recordset) As Boolean
+   CurrDbf.MoveFirst
+   If CurrDbf.EOF = True Then
+      CheckEof = False
+   Else
+      CheckEof = True
+   End If
+End Function
+Function CmpFound(ByVal RecvStr As String, sql2open As Recordset, AccConnect As ADODB.Connection, Optional FillRec1$, Optional FillRec2 As Long) As Boolean
+   If sql2open.State = 1 Then sql2open.Close
+   
+   sql2open.Open RecvStr, AccConnect, adOpenDynamic, adLockOptimistic
+   With sql2open
+      If .EOF = False Or .BOF = False Then
+         .MoveFirst
+         If .EOF = False Then
+            CmpFound = True
+         Else
+            CmpFound = False
+         End If
+      Else
+         CmpFound = False
+      End If
+   End With
+   sql2open.Close
+End Function
+Function FillListBox(ByVal DbfConnect As String, Filllist As String, Optional FillList1 As String, Optional CurrListBox As ListBox) As Boolean
+   If oPenDbf.State = 1 Then oPenDbf.Close
+   oPenDbf.Open DbfConnect, compconn, adOpenDynamic, adLockOptimistic
+   With oPenDbf
+      If .EOF = False And .BOF = False Then
+         .MoveFirst
+         Do While Not .EOF
+            CurrListBox.AddItem .Fields.Item(Filllist)
+            .MoveNext
+         Loop
+         FillListBox = True
+      Else
+         FillListBox = False
+      End If
+   End With
+   oPenDbf.Close
+End Function
+Function FillComboBox(ByVal SqlOpen As String, Fieldname As String, FillCombo As ComboBox, _
+    Optional ByVal GetStr2Fill As String = "", Optional CreateItemData As Boolean = False, _
+    Optional ByVal ACCCON As Boolean = False)
+    If MainLdgDbf.State = 1 Then MainLdgDbf.Close
+    MainLdgDbf.Open SqlOpen, compconn, adOpenDynamic, adLockPessimistic
+    If MainLdgDbf.EOF = False Then
+        FillCombo.Clear
+        If Len(Trim(GetStr2Fill)) > 0 Then
+            FillCombo.AddItem Trim(GetStr2Fill), 0
+            If CreateItemData = True Then FillCombo.ItemData(FillCombo.NewIndex) = 0
+        End If
+    
+        MainLdgDbf.MoveFirst
+        With MainLdgDbf
+            Do While Not .EOF
+                FillCombo.AddItem .Fields.Item(Fieldname) & ""
+                If CreateItemData = True Then FillCombo.ItemData(FillCombo.NewIndex) = .Fields(1)
+                .MoveNext
+            Loop
+        End With
+    End If
+    MainLdgDbf.Close
+    FillCombo.Refresh
+End Function
+Function cHeckNull(ByVal GetStr As Variant, Optional valType As Integer = 0) As Variant
+   If IsNull(GetStr) Then
+      Select Case valType
+         Case 0
+            cHeckNull = ""
+         Case 1
+            cHeckNull = 0
+      End Select
+   Else
+      cHeckNull = GetStr
+   End If
+End Function
+Function GetData(ByVal RecvStr As String, sql2open As Recordset, ByVal Fieldname As Variant, Optional ChkNull As String, Optional MoveRec As String = "First") As Variant
+   If sql2open.State = 1 Then sql2open.Close
+   
+   sql2open.Open RecvStr, compconn, adOpenDynamic, adLockOptimistic
+   With sql2open
+      If .EOF = False Or .BOF = False Then
+         Select Case MoveRec
+         Case "First"
+            .MoveFirst
+         
+         Case "Last"
+            .MoveFirst '.MoveLast
+         End Select
+         If .EOF = False Then
+            If Not IsNull(.Fields.Item(Fieldname)) Then GetData = .Fields.Item(Fieldname)
+         End If
+      End If
+   End With
+   sql2open.Close
+   If IsNull(GetData) Then
+      If ChkNull = "1" Then
+         GetData = 0
+      Else
+         GetData = ""
+      End If
+   End If
+End Function
+Public Function yNumvalid(KeyAscii As Integer) As Boolean
+   Dim inlist As String
+   inlist = "0123456789."
+   If KeyAscii > 26 Then
+      If InStr(inlist, Chr(KeyAscii)) = 0 Then
+         yNumvalid = False
+      Else
+         yNumvalid = True
+      End If
+   Else
+      yNumvalid = True
+   End If
+End Function
+Function AddRecord(ByVal cUrrForm As Form, Dbffile As String, Varins As String, Optional SeekVal As Variant, Optional FieldSeek As String)
+  If oPenDbf.State = 1 Then oPenDbf.Close
+  oPenDbf.Open Dbffile, compconn, adOpenDynamic, adLockOptimistic
+  Dim CtrlCnt As Integer
+  On Error Resume Next
+  With oPenDbf
+     If CreateNewCmp = True Then
+        .AddNew
+     Else
+        .MoveFirst
+        .Find FieldSeek & " = " & SeekVal
+     End If
+     Dim I As Integer
+     Dim fld As String
+     For I = 1 To (oPenDbf.Fields.Count - 1)
+        fld = Varins & .Fields(I).Name
+        For CtrlCnt = 0 To cUrrForm.Controls.Count - 1
+           If LCase(cUrrForm.Controls(CtrlCnt).Name) = LCase(fld) Then
+              If Len(cUrrForm(fld)) <> 0 Then
+                 .Fields(I) = cUrrForm(fld)
+              End If
+              Exit For
+           End If
+        Next
+     Next
+     .Update
+     .Close
+   End With
+End Function
+Public Sub RetriveReC(ByVal cUrrForm As Form, Dbffile As String, Varins As String)
+   Dim RetrRec As ADODB.Recordset
+   Set RetrRec = New ADODB.Recordset
+   RetrRec.Open Dbffile, compconn, adOpenStatic
+   Dim I As Integer
+   Dim CtrlCnt As Integer
+   Dim fld As String
+   On Error Resume Next
+   With RetrRec
+     If .EOF = False And .BOF = False Then
+        .MoveFirst
+        For I = 0 To (RetrRec.Fields.Count - 1)
+           fld = Varins & .Fields(I).Name
+           For CtrlCnt = 0 To cUrrForm.Controls.Count - 1
+               If LCase(cUrrForm.Controls(CtrlCnt).Name) = LCase(fld) Then
+                 If IsNull(.Fields(I).Value) Then
+                    cUrrForm(fld) = ""
+                 Else
+                    cUrrForm(fld) = .Fields(I).Value
+                 End If
+                 Exit For
+               End If
+           Next
+        Next
+      End If
+      .Close
+   End With
+   If RetrRec.State = 1 Then RetrRec.Close
+   Set RetrRec = Nothing
+End Sub
+Function ScatterMemBlank(ByVal cUrrForm As Form, Dbffile As String, Varins As String)
+   If oPenDbf.State = 1 Then oPenDbf.Close
+   oPenDbf.Open Dbffile, compconn, adOpenDynamic, adLockOptimistic
+   On Error Resume Next
+   Dim I As Integer
+   Dim fld As String
+   Dim CtrlCnt As Integer
+   With oPenDbf
+      For I = 0 To (oPenDbf.Fields.Count - 1)
+         fld = Varins & .Fields(I).Name
+         For CtrlCnt = 0 To cUrrForm.Controls.Count - 1
+            If LCase(cUrrForm.Controls(CtrlCnt).Name) = LCase(fld) Then
+               cUrrForm(fld) = ""
+               Exit For
+            End If
+         Next
+      Next
+   End With
+   oPenDbf.Close
+End Function
+Function ScatterTextBoxBlank(ByVal cUrrForm As Form)
+    Dim I As Integer
+    For I = 0 To cUrrForm.Controls.Count - 1
+        If TypeOf cUrrForm.Controls(I) Is TextBox Then
+           cUrrForm.Controls(I) = ""
+        ElseIf TypeOf cUrrForm.Controls(I) Is MaskEdBox Then
+           cUrrForm.Controls(I).text = "--/--/----"
+        End If
+    Next
+End Function
+Function Enable_DisableCtrl(CtrlForm As Form, pUtValue As Boolean, Optional ByVal DisableCombo As Integer = 0)
+   Dim eCtrld As Control
+   For Each eCtrld In CtrlForm.Controls
+      If DisableCombo = 1 Then
+         If (TypeOf eCtrld Is TextBox) Or _
+            (TypeOf eCtrld Is MaskEdBox) Or _
+            (TypeOf eCtrld Is ComboBox) Then
+            eCtrld.Enabled = pUtValue
+         End If
+      Else
+         If (TypeOf eCtrld Is TextBox) Or _
+            (TypeOf eCtrld Is MaskEdBox) Or _
+            (TypeOf eCtrld Is ComboBox) Or _
+            (TypeOf eCtrld Is CommandButton) Then
+            eCtrld.Enabled = pUtValue
+         End If
+      End If
+   Next
+End Function
+Function cHkKeyPress(ByVal GetTxt As TextBox, KeyAscii As Integer, VarType As String) As Variant
+    Dim sElStrt As Integer
+    sElStrt = GetTxt.SelStart
+    GetText = Proper(GetTxt.text, KeyAscii, GetTxt.SelStart)
+    GetTxt.text = Mid(GetTxt, 1, GetTxt.SelStart) & GetText & Mid(GetTxt, GetTxt.SelStart + 1)
+    GetTxt.SelStart = sElStrt + 1
+    cHkKeyPress = 0
+End Function
+Function cHkKeyPressd(ByVal GetTxt As VSFlex8LCtl.VSFlexGrid, KeyAscii As Integer, VarType As String) As Variant
+    Dim sElStrt As Integer
+    sElStrt = GetTxt.EditSelStart
+    GetText = Proper(GetTxt.EditText, KeyAscii, GetTxt.EditSelStart)
+    GetTxt.EditText = Mid(GetTxt.EditText, 1, GetTxt.EditSelStart) & GetText & Mid(GetTxt.EditText, GetTxt.EditSelStart + 1)
+    GetTxt.EditSelStart = sElStrt + 1
+End Function
+Function CloseApp(ByVal GetKey As Integer, Optional GetKeyId As Integer, Optional cUrrForm As Form, Optional uCurrDbf As ADODB.Recordset)
+  If GetKey = 27 Then
+     Select Case GetKeyId
+     Case 0
+        If QuitMsg = True Then
+           If uCurrDbf.State = 1 Then uCurrDbf.Close
+           Unload cUrrForm
+        End If
+    End Select
+ End If
+End Function
+Function rEsizeCtrl(ByVal hdctrl As PictureBox, mAinForm As Form, tdate As TextBox, txttime As TextBox, CmpNamelbl As Label, CmpHead As Label)
+   hdctrl.Width = mAinForm.Width
+   tdate.text = Mid(WeekdayName(Weekday(Date)), 1, 3) & ", " & Day(Date) & " " & _
+   MonthName(Month(Date)) & ", " & Year(Date)
+   CmpHead.Left = 0
+   CmpHead.Width = hdctrl.Width
+   hdctrl.Enabled = False
+   CmpHead.Caption = Cmpname_ & IIf(DataFreeze = True, " - View Only", "")
+   CmpNamelbl.Caption = "Financial Year : " & Year(CmpFrDt_) & " - " & Year(CmpToDt_)
+   If mAinForm.Name = "MainMenuChln" Then
+      hdctrl.Top = 0
+   Else
+      hdctrl.Top = mAinForm.Top
+   End If
+End Function
+Function ResizeHelp(ByVal HelpMenu As VSFlex8Ctl.VSFlexGrid, mform As Form, Optional rint As Integer, Optional rform As TextBox)
+    HelpMenu.Width = 3450 '5000
+    HelpMenu.Height = 11010 - (mform.hdctrl.Height * 1.5)
+    HelpMenu.AutoResize = True
+    HelpMenu.Left = mform.Width - (HelpMenu.Width)
+    If rint = 2 Then
+       HelpMenu.Top = rform.Top + rform.Height
+    Else
+       HelpMenu.Top = mform.hdctrl.Height
+    End If
+    If HelpMenu.Rows > 0 Then HelpMenu.Select 0, 0
+    HelpMenu.Visible = True
+    If HelpMenu.Cols >= 1 Then
+       Dim I As Integer
+       For I = 1 To HelpMenu.Cols - 1
+          HelpMenu.ColHidden(I) = True
+       Next
+    End If
+End Function
+Function ChkDate(ByVal Dt2Chk As Date) As Boolean
+   If Dt2Chk >= CmpFrDt_ And Dt2Chk <= CmpToDt_ Then
+      ChkDate = True
+   Else
+      ChkDate = False
+   End If
+End Function
+Function MoveKeyUpDwn(ByVal KeyCode As Integer, HelpText As VSFlex8Ctl.VSFlexGrid)
+    Select Case KeyCode
+       Case 38
+          If HelpText.Row > HelpText.FixedRows Then
+             HelpText.Select HelpText.Row - 1, 0, HelpText.Row - 1, HelpText.Cols - 1
+             HelpText.ShowCell HelpText.Row, 0
+          End If
+       Case 40
+         If HelpText.Row + 1 < HelpText.Rows Then
+            HelpText.Select HelpText.Row + 1, 0, HelpText.Row + 1, HelpText.Cols - 1
+            HelpText.ShowCell HelpText.Row, 0
+         End If
+    End Select
+End Function
+Function MoveKeyUpDown(ByVal KeyCode As Integer, HelpText As VSFlex8LCtl.VSFlexGrid)
+    Select Case KeyCode
+       Case 38
+          Select Case HelpText.FixedRows
+             Case 0
+                If HelpText.Row > 0 Then
+                   HelpText.Select HelpText.Row - 1, 0, HelpText.Row - 1, HelpText.Cols - 1
+                   HelpText.ShowCell HelpText.Row, 0
+                End If
+             
+             Case Is > 0
+                If HelpText.Row > HelpText.FixedRows Then
+                   HelpText.Select HelpText.Row - 1, 0, HelpText.Row - 1, HelpText.Cols - 1
+                   HelpText.ShowCell HelpText.Row, 0
+                End If
+          End Select
+       
+       Case 40
+         If HelpText.Row + 1 < HelpText.Rows Then
+            HelpText.Select HelpText.Row + 1, 0, HelpText.Row + 1, HelpText.Cols - 1
+            HelpText.ShowCell HelpText.Row, 0
+         End If
+    End Select
+End Function
+Function cHangeDate(ByVal mHeading As Variant, mAinForm As Form, voudt As String)
+ Dim vdate As TextBox
+ Set vdate = mHeading.ChngDate
+ vdate = voudt
+ 
+ With mHeading
+    .ChngDate = vdate
+    .Top = (mAinForm.Height - mHeading.Height) / 2
+    .Width = (mAinForm.Width - mHeading.Width) / 2
+    .Visible = True
+    .SetFocus
+End With
+End Function
+Function ProperStr(PcaseStr As String) As String
+   ProperStr = StrConv(PcaseStr, vbProperCase)
+End Function
+Function GetMthDr()
+    ReDim toTmthDr(12)
+    toTmthDr(1) = "jandr"
+    toTmthDr(2) = "febdr"
+    toTmthDr(3) = "mardr"
+    toTmthDr(4) = "aprdr"
+    toTmthDr(5) = "maydr"
+    toTmthDr(6) = "jundr"
+    toTmthDr(7) = "juldr"
+    toTmthDr(8) = "augdr"
+    toTmthDr(9) = "sepdr"
+    toTmthDr(10) = "octdr"
+    toTmthDr(11) = "novdr"
+    toTmthDr(12) = "decdr"
+End Function
+Function getMthCr()
+ReDim toTmthCr(12)
+toTmthCr(1) = "jancr"
+toTmthCr(2) = "febcr"
+toTmthCr(3) = "marcr"
+toTmthCr(4) = "aprcr"
+toTmthCr(5) = "maycr"
+toTmthCr(6) = "juncr"
+toTmthCr(7) = "julcr"
+toTmthCr(8) = "augcr"
+toTmthCr(9) = "sepcr"
+toTmthCr(10) = "octcr"
+toTmthCr(11) = "novcr"
+toTmthCr(12) = "deccr"
+End Function
+Public Function cNumToWord(ByVal src_num As String) As String
+    Dim num As Double
+    Dim paisa As Double
+    Dim DIV As Double, REMA As Double, I As Double
+    Dim MONEY As String
+    
+    Dim fig(28) As String
+    Dim rs(5) As String
+    Dim VEL(7) As Double
+    
+    VEL(1) = 10000000
+    VEL(2) = 100000
+    VEL(3) = 1000
+    VEL(4) = 100
+    VEL(5) = 10
+    VEL(6) = 1
+    
+    fig(1) = "ONE"
+    fig(2) = "TWO"
+    fig(3) = "THREE"
+    fig(4) = "FOUR"
+    fig(5) = "FIVE"
+    fig(6) = "SIX"
+    fig(7) = "SEVEN"
+    fig(8) = "EIGHT"
+    fig(9) = "NINE"
+    fig(10) = "TEN"
+    fig(11) = "ELEVEN"
+    fig(12) = "TWELVE"
+    fig(13) = "THIRTEEN"
+    fig(14) = "FOURTEEN"
+    fig(15) = "FIFTEEN"
+    fig(16) = "SIXTEEN"
+    fig(17) = "SEVENTEEN"
+    fig(18) = "EIGHTEEN"
+    fig(19) = "NINETEEN"
+    fig(20) = "TWENTY"
+    fig(21) = "THIRTY"
+    fig(22) = "FOURTY"
+    fig(23) = "FIFTY"
+    fig(24) = "SIXTY"
+    fig(25) = "SEVENTY"
+    fig(26) = "EIGHTY"
+    fig(27) = "NINETY"
+    
+    rs(1) = "CRORE"
+    rs(2) = "LAKH"
+    rs(3) = "THOUSAND"
+    rs(4) = "HUNDRED"
+    
+    num = Int(Round(src_num, 2))
+    If (Round(src_num, 2) - num) <= 0 Then
+        paisa = 0
+    Else
+       paisa = (Round(src_num, 2) - num) * 100
+    End If
+    I = 1
+    
+        If (num <= 20) Then
+            MONEY = MONEY & fig(num) & " "
+                    
+        Else
+            Do While (num > 0)
+                If (num <= 20) Then
+                    MONEY = MONEY & fig(num) & " "
+                    num = 0
+                Else
+            
+    
+                DIV = num \ VEL(I)
+                REMA = num Mod VEL(I)
+                If (DIV > 0) Then
+                     If (I > 4 Or DIV >= 21) Then
+                            If (DIV >= 21) Then
+                                REMA = DIV Mod 10
+                                DIV = DIV \ 10
+                            End If
+                            
+                            MONEY = MONEY & fig(18 + DIV) & " "
+                            If REMA > 0 Then MONEY = MONEY & fig(REMA) & " "
+                            
+                            If (I <= 4) Then
+                                MONEY = MONEY & rs(I) & " "
+                            End If
+                     Else
+                        MONEY = MONEY & fig(DIV) & " "
+                        MONEY = MONEY & rs(I) & " "
+                     End If
+                     REMA = num Mod VEL(I)
+                     num = REMA
+                End If
+                If I = 4 And REMA < 19 Then
+                    If REMA > 0 Then
+                        MONEY = MONEY & fig(REMA) & " "
+                        Exit Do
+                    End If
+                End If
+                I = I + 1
+                If I = 6 Then Exit Do
+            End If
+           Loop
+        End If
+    
+        If paisa > 0 Then
+           If paisa <= 20 Then
+                MONEY = MONEY & " & " & fig(paisa) & " PAISE "
+           Else
+            
+                REMA = paisa Mod 10
+                paisa = paisa \ 10
+                If REMA = 0 Then
+                    MONEY = MONEY & " & " & fig(18 + paisa) & " PAISE"
+                Else
+                    MONEY = MONEY & " & " & fig(18 + paisa) & " & " & fig(REMA) & " PAISE"
+                End If
+            End If
+        End If
+        cNumToWord = MONEY & " ONLY"
+    End Function
+         
+    Private Function WordTens(ByVal SNUM As Long) As String
+    Select Case SNUM
+        Case 1
+            WordTens = " One"
+        Case 2
+            WordTens = " Two"
+        Case 3
+            WordTens = " Three"
+        Case 4
+            WordTens = " Four"
+        Case 5
+            WordTens = " Five"
+        Case 6
+            WordTens = " Six"
+        Case 7
+            WordTens = " Seven"
+        Case 8
+            WordTens = " Eight"
+        Case 9
+            WordTens = " Nine"
+        Case 10
+            WordTens = " Ten"
+        Case 11
+            WordTens = " Eleven"
+        Case 12
+            WordTens = " Twelve"
+        Case 13
+            WordTens = " Thirteen"
+        Case 14
+            WordTens = " Fourteen"
+        Case 15
+            WordTens = " Fifteen"
+        Case 16
+            WordTens = " Sixteen"
+        Case 17
+            WordTens = " Seventeen"
+        Case 18
+            WordTens = " Eighteen"
+        Case 19
+            WordTens = " Nineteen"
+        Case 20
+            WordTens = " Twenty"
+        Case 30
+            WordTens = " Thirty"
+        Case 40
+            WordTens = " Fourty"
+        Case 50
+            WordTens = " Fifty"
+        Case 60
+            WordTens = " Sixty"
+        Case 70
+            WordTens = " Seventy"
+        Case 80
+            WordTens = " Eighty"
+        Case 90
+            WordTens = " Ninty"
+    End Select
+End Function
+
+Function RunActionQuEry(queryName As String, Optional paRam1 As Variant, Optional paRam2 As Variant = 0, Optional paRam3 As Variant = 0, Optional paRam4 As Variant = 0, Optional paRam5 As Variant = 0) As ADODB.Recordset
+   Dim cmdByRoyalty1 As ADODB.Command
+   Dim prmByRoyalty1 As ADODB.Parameter
+   Dim prmByRoyalty2 As ADODB.Parameter
+   Dim prmByRoyalty3 As ADODB.Parameter
+   Dim prmByRoyalty4 As ADODB.Parameter
+   Dim prmByRoyalty5 As ADODB.Parameter
+   
+   Dim PrintQuery As ADODB.Recordset
+   Set PrintQuery = New ADODB.Recordset
+   
+   If PrintQuery.State = 1 Then PrintQuery.Close
+   PrintQuery.CursorLocation = adUseClient
+   
+   Set prmByRoyalty1 = New ADODB.Parameter
+   Set cmdByRoyalty1 = New ADODB.Command
+   
+   cmdByRoyalty1.CommandText = queryName
+   cmdByRoyalty1.CommandType = adCmdStoredProc
+   
+    If Len(paRam1) > 0 Then
+        Set prmByRoyalty1 = cmdByRoyalty1.CreateParameter("FromDate", _
+           adDate, adParamInput)
+      cmdByRoyalty1.Parameters.Append prmByRoyalty1
+      prmByRoyalty1.Value = paRam1
+    End If
+   
+    If Len(paRam2) > 0 Then
+        Set prmByRoyalty2 = cmdByRoyalty1.CreateParameter("ToDate", _
+           adBSTR, adParamInput)
+        cmdByRoyalty1.Parameters.Append prmByRoyalty2
+        prmByRoyalty2.Value = paRam2
+   End If
+   
+   Set cmdByRoyalty1.ActiveConnection = FoxConn
+   Set PrintQuery = cmdByRoyalty1.Execute
+   Set RunActionQuEry = PrintQuery
+End Function
+Public Function ShowHelpMenu(idx As Integer, vshelp As VSFlex8Ctl.VSFlexGrid, vspict As PictureBox, _
+    inf As TextBox, GetQueryname As String, ParentFrm As Form, Optional hdctrl As PictureBox = "", _
+    Optional PRSTR As String = "0", Optional GetEnableCnd As Boolean = False, Optional IsHdCtrl As _
+    Boolean = True, Optional WidthMultiply As Integer = 1)
+   
+   Dim FindRow As Long
+   Dim Strng As String
+   Dim I As Long
+   LoadRecordSet GetQueryname, vshelp
+   
+   With vspict
+      If IsHdCtrl = True Then
+          .Top = ParentFrm.Top + (hdctrl.Height + 50)
+      Else
+          .Top = 0 'ParentFrm.Top
+      End If
+      
+      If IsHdCtrl = True Then
+         .Height = ParentFrm.Height - (.Top + 500)
+      Else
+         .Height = 11000
+      End If
+   End With
+
+   With vshelp
+      
+      FindRow = .FindRow(inf.text, 0, 0, False, False)
+      If FindRow = -1 Then FindRow = 0
+      If .Rows > 0 Then .Select FindRow, 0
+      If .Rows > 0 Then .ShowCell FindRow, 0
+      .AutoSize 0, 0
+      If .ColWidth(0) < 5055 Then
+         .Width = 5055
+      Else
+         .Width = .ColWidth(0) + 50           '(inf.Width * WidthMultiply)
+      End If
+      .Top = 0
+      .Left = 0
+      If IsHdCtrl = True Then
+         .Height = vspict.Height - 25
+      Else
+         .Height = 9400
+      End If
+      .Enabled = GetEnableCnd
+   End With
+   
+   vshelp.ColWidth(0) = vshelp.Width        '(inf.Width * WidthMultiply)
+   vspict.Width = vshelp.ColWidth(0) + 100
+   vspict.Left = (ParentFrm.Width - (vshelp.Width))
+   If PRSTR = "0" Then vspict.Visible = True
+End Function
+Public Function ShowHlpMenu(idx As Integer, vshelp As VSFlex8Ctl.VSFlexGrid, vspict As PictureBox, _
+    inf As TextBox, GetQueryname As String, fram As Variant, Optional PRSTR As String = "")
+   
+   Dim FindRow As Long
+   Dim Strng As String
+   Dim I As Long
+   LoadRecordSet GetQueryname, vshelp
+   
+   With vshelp
+      FindRow = .FindRow(inf.text, 0, 0, False, False)
+      If FindRow = -1 Then FindRow = 0
+      If .Rows > 0 Then
+         .Select FindRow, .Cols - 1
+         .ShowCell FindRow, .Cols - 1
+      End If
+      .Width = inf.Width
+      
+      With vspict
+         .Left = inf.Left
+         If TypeOf fram Is Frame Then
+            .Top = fram.Top + (inf.Top + inf.Height)
+            .Height = (fram.Height - inf.Top) - 500
+         Else
+            .Top = inf.Top + inf.Height
+            .Height = (fram.Height - inf.Top) - 1000
+         End If
+         .Visible = True
+      End With
+      
+      .Top = 0
+      .Left = 0
+      
+      .Height = vspict.Height - 25
+     .Enabled = False
+   End With
+      
+   If Len(Trim(PRSTR)) > 0 Then
+      With vshelp
+         .AddItem "", .FixedRows
+         .Cell(flexcpText, .FixedRows, .Cols - 1) = " PRIMARY"
+         .Cell(flexcpText, .FixedRows, 0) = " PRIMARY"
+         .Cell(flexcpText, .FixedRows, 19) = 0
+      End With
+   End If
+   vspict.Height = vshelp.Height + 100
+   vspict.Width = vshelp.Width + 100
+   vspict.Visible = True
+End Function
+Public Function LoadRecordSet(LoadType As String, vsHlp As VSFlex8Ctl.VSFlexGrid)
+   Dim rsNwind As ADODB.Recordset
+   Dim sTrsQl As String
+   Set rsNwind = New ADODB.Recordset
+   rsNwind.CursorLocation = adUseClient
+   rsNwind.Open LoadType, compconn, adOpenStatic, adLockReadOnly
+   Set vsHlp.DataSource = rsNwind
+End Function
+Function AddSrNo(CmpInfo As String, CmpSrNo As String) As Long
+   Dim NewSr As New ADODB.Recordset
+   Dim sTrsQl As String
+   sTrsQl = "Select dbo.GetLastSr(0, 'cmpinfo')"
+   NewSr.Open sTrsQl, compconn, adOpenStatic
+   With NewSr
+      If .EOF = False And .BOF = False Then
+         .MoveFirst
+         AddSrNo = Val(.Fields(0) & "")
+         If AddSrNo = 0 Then AddSrNo = 1
+      Else
+         AddSrNo = 1
+      End If
+   End With
+   NewSr.Close
+   Set NewSr = Nothing
+
+End Function
+Function MoveKeyUp_Dwn(ByVal KeyCode As Integer, HelpText As Variant)
+
+Select Case KeyCode
+   Case 33
+      If HelpText.RowSel - 20 >= HelpText.FixedRows Then
+         HelpText.Select HelpText.RowSel - 20, 0, HelpText.RowSel - 20, HelpText.Cols - 1
+         HelpText.ShowCell HelpText.RowSel, 0
+      Else
+         HelpText.Select HelpText.FixedRows, 0, HelpText.FixedRows, HelpText.Cols - 1
+         HelpText.ShowCell HelpText.RowSel, 0
+      End If
+   
+   Case 34
+      If HelpText.RowSel + 20 <= HelpText.Rows - 1 Then
+         HelpText.Select HelpText.RowSel + 20, 0, HelpText.RowSel + 20, HelpText.Cols - 1
+         HelpText.ShowCell HelpText.RowSel, 0
+      Else
+         HelpText.Select HelpText.Rows - 1, 0, HelpText.Rows - 1, HelpText.Cols - 1
+         HelpText.ShowCell HelpText.RowSel, 0
+      End If
+   
+   Case 35
+      If HelpText.Rows - 1 > 0 Then
+         HelpText.Select HelpText.Rows - 1, 0, HelpText.Rows - 1, HelpText.Cols - 1
+         HelpText.ShowCell HelpText.Row, 0
+      End If
+   
+   Case 36
+      If HelpText.RowSel > 0 Then
+         HelpText.Select HelpText.FixedRows, 0, HelpText.FixedRows, HelpText.Cols - 1
+         HelpText.ShowCell HelpText.Row, 0
+      End If
+   
+   Case 38
+      If HelpText.RowSel > 0 Then
+         HelpText.Select HelpText.RowSel - 1, 0, HelpText.RowSel - 1, HelpText.Cols - 1
+         HelpText.ShowCell HelpText.RowSel, 0
+      End If
+   
+   Case 40
+     If HelpText.RowSel + 1 = HelpText.Rows Then Exit Function
+     'If HelpText.RowSel = 24 Then Stop
+     HelpText.Row = HelpText.Row + 1
+     HelpText.ShowCell HelpText.Row, 0
+     HelpText.Select HelpText.RowSel, 0, HelpText.RowSel, HelpText.Cols - 1
+End Select
+End Function
+Public Sub RunActionsQl(queryName As String, Optional paRam1 As Variant, Optional paRam2 As Variant = 0, Optional paRam3 As Variant = 0, Optional paRam4 As Variant = 0, Optional paRam5 As Variant = 0)
+   Dim cmdByRoyalty1 As ADODB.Command
+   Dim prmByRoyalty1 As ADODB.Parameter
+   Dim prmByRoyalty2 As ADODB.Parameter
+   Dim prmByRoyalty3 As ADODB.Parameter
+   Dim prmByRoyalty4 As ADODB.Parameter
+   Dim prmByRoyalty5 As ADODB.Parameter
+   
+   If LdgDbf.State = 1 Then LdgDbf.Close
+   LdgDbf.CursorLocation = adUseClient
+   
+   Set prmByRoyalty1 = New ADODB.Parameter
+   Set cmdByRoyalty1 = New ADODB.Command
+   
+   cmdByRoyalty1.CommandText = queryName
+   cmdByRoyalty1.CommandType = adCmdStoredProc
+   
+    If Len(paRam1) > 0 Then
+      Select Case VarType(paRam1)
+         Case 2
+            prmByRoyalty1.Type = adInteger
+            
+         Case 3
+            prmByRoyalty1.Type = adNumeric
+         
+         Case 6
+            prmByRoyalty1.Type = adCurrency
+         
+         Case 7
+            prmByRoyalty1.Type = adDate
+         
+         Case 8
+            prmByRoyalty1.Type = adChar
+            prmByRoyalty1.Size = 3
+      End Select
+      prmByRoyalty1.Direction = adParamInput
+      prmByRoyalty1.Value = paRam1
+      cmdByRoyalty1.Parameters.Append prmByRoyalty1
+    End If
+   
+   Set cmdByRoyalty1.ActiveConnection = compconn
+   cmdByRoyalty1.Execute
+End Sub
+Private Sub SetTypeOfDuty()
+    Dim filldbf As ADODB.Recordset
+    Dim I As Integer
+    I = 0
+    Set filldbf = New ADODB.Recordset
+    filldbf.Open "CalcMethod", compconn, adOpenStatic
+    TypeOfDuty = ""
+    With filldbf
+       If .EOF = False And .BOF = False Then
+          .MoveFirst
+          Do While Not .EOF
+             TypeOfDuty = TypeOfDuty & !calcmethod & ","
+             .MoveNext
+          Loop
+       End If
+       .Close
+    End With
+    If filldbf.State = 1 Then filldbf.Close
+    Set filldbf = Nothing
+    TypeOfDuty = Mid(TypeOfDuty, 1, Len(Trim(TypeOfDuty)) - 1)
+End Sub
+
+Private Sub SetTypeOfTax()
+    Dim filldbf As ADODB.Recordset
+    Dim I As Integer
+    I = 0
+    Set filldbf = New ADODB.Recordset
+    filldbf.Open "taxtype", compconn, adOpenStatic
+    TypeOfTax = ""
+    With filldbf
+       If .EOF = False And .BOF = False Then
+          .MoveFirst
+          Do While Not .EOF
+             TypeOfTax = TypeOfTax & !taxtype & ","
+             .MoveNext
+          Loop
+       End If
+       .Close
+    End With
+    If filldbf.State = 1 Then filldbf.Close
+    Set filldbf = Nothing
+    TypeOfTax = Mid(TypeOfTax, 1, Len(Trim(TypeOfTax)) - 1)
+End Sub
+Private Sub SetReturnType()
+    Dim filldbf As ADODB.Recordset
+    Dim I As Integer
+    I = 0
+    Set filldbf = New ADODB.Recordset
+    filldbf.Open "SalPurRet", compconn, adOpenStatic
+    TypeOfRet = ""
+    With filldbf
+       If .EOF = False And .BOF = False Then
+          .MoveFirst
+          Do While Not .EOF
+             TypeOfRet = TypeOfRet & !rettype & ","
+             .MoveNext
+          Loop
+       End If
+       .Close
+    End With
+    If filldbf.State = 1 Then filldbf.Close
+    Set filldbf = Nothing
+    TypeOfRet = Mid(TypeOfRet, 1, Len(Trim(TypeOfRet)) - 1)
+End Sub
+
+Function ChkDateMthDay(ByVal ChkDate As String) As Boolean
+   Dim mthday As Integer
+   Select Case Val(Mid(ChkDate, 1, 2))
+      Case 1 To 31
+         ChkDateMthDay = True
+      
+      Case Else
+         ChkDateMthDay = False
+         Exit Function
+   End Select
+   
+   Select Case Val(Mid(ChkDate, 4, 2))
+      Case 1 To 12
+         ChkDateMthDay = True
+      
+      Case Else
+         ChkDateMthDay = False
+   End Select
+End Function
+Function Encap(ByVal Expr) As String
+    Expr = Trim(Expr)
+    Expr = Replace(Expr, "'", "''")
+    Encap = "'" & Expr & "'"
+End Function
+Function EncapNoTrim(ByVal Expr) As String
+    Expr = Expr
+    Expr = Replace(Expr, "'", "''")
+    EncapNoTrim = "'" & Expr & "'"
+End Function
+
+Function CheckDateValidate(ByVal FormDate As MaskEdBox, Optional ByVal ForceDate As Integer) As String
+    'If IsDate(FormDate) = False Then
+        If ChkDateMthDay(FormDate.text) = True Then
+            If DateSerial(Year(CmpFrDt_), Mid(FormDate, 4, 2), Mid(FormDate, 1, 2)) >= CmpFrDt_ _
+                And DateSerial(Year(CmpFrDt_), Mid(FormDate, 4, 2), Mid(FormDate, 1, 2)) <= CmpToDt_ Then
+            
+                CheckDateValidate = DateSerial(Year(CmpFrDt_), Mid(FormDate, 4, 2), Mid(FormDate, 1, 2))
+            
+            ElseIf DateSerial(Year(CmpToDt_), Mid(FormDate, 4, 2), Mid(FormDate, 1, 2)) >= CmpFrDt_ _
+                And DateSerial(Year(CmpToDt_), Mid(FormDate, 4, 2), Mid(FormDate, 1, 2)) <= CmpToDt_ Then
+            
+                CheckDateValidate = DateSerial(Year(CmpToDt_), Mid(FormDate, 4, 2), Mid(FormDate, 1, 2))
+            Else
+                CheckDateValidate = CmpToDt_
+            End If
+        Else
+           CheckDateValidate = Date
+        End If
+'    Else
+'       CheckDateValidate = FormDate
+'    End If
+    CheckDateValidate = Format(CheckDateValidate, "DD/MM/YYYY")
+End Function
+
+
+Function MakeDate(ByVal FormDate As String, Optional ByVal ForceDate As Integer) As String
+    If IsDate(FormDate) = False Then
+        If ChkDateMthDay(FormDate) = True Then
+            If DateSerial(Year(CmpFrDt_), Mid(FormDate, 4, 2), Mid(FormDate, 1, 2)) >= CmpFrDt_ _
+                And DateSerial(Year(CmpFrDt_), Mid(FormDate, 4, 2), Mid(FormDate, 1, 2)) <= CmpToDt_ Then
+            
+                MakeDate = DateSerial(Year(CmpFrDt_), Mid(FormDate, 4, 2), Mid(FormDate, 1, 2))
+            
+            ElseIf DateSerial(Year(CmpToDt_), Mid(FormDate, 4, 2), Mid(FormDate, 1, 2)) >= CmpFrDt_ _
+                And DateSerial(Year(CmpToDt_), Mid(FormDate, 4, 2), Mid(FormDate, 1, 2)) <= CmpToDt_ Then
+            
+                MakeDate = DateSerial(Year(CmpToDt_), Mid(FormDate, 4, 2), Mid(FormDate, 1, 2))
+            End If
+        Else
+           MakeDate = "--/--/----"
+        End If
+    Else
+       MakeDate = FormDate
+    End If
+End Function
+
+Private Sub CreateTableTemp()
+    Dim sTrsQl As String
+    Dim CreatTable As ADODB.Command
+    Set CreatTable = New ADODB.Command
+    CreatTable.ActiveConnection = compconn
+    
+    FileName1 = "_A" & Trim(Str(Day(Date))) + Trim(Str(Month(Date))) _
+        + Trim(Str(Year(Date))) + Trim(Str(DatePart("h", Time))) _
+        + Trim(Str(DatePart("n", Time))) + Trim(Str(DatePart("s", Time)))
+    
+    FileName2 = "_B" & Trim(Str(Day(Date))) + Trim(Str(Month(Date))) _
+        + Trim(Str(Year(Date))) + Trim(Str(DatePart("h", Time))) _
+        + Trim(Str(DatePart("n", Time))) + Trim(Str(DatePart("s", Time)))
+    
+    FileName3 = "_C" & Trim(Str(Day(Date))) + Trim(Str(Month(Date))) _
+        + Trim(Str(Year(Date))) + Trim(Str(DatePart("h", Time))) _
+        + Trim(Str(DatePart("n", Time))) + Trim(Str(DatePart("s", Time)))
+    
+    sTrsQl = "Create table " & FileName1 & " (vousr int, voudate datetime, vouref varchar(50), " _
+        & "ldgname varchar(100), vouname varchar(50), vouno INT, voucr money, " _
+        & "voudr money, narration varchar(254), groupsr smallint, acccode int, taxtype varchar(50), " _
+        & "voutype varchar(3), vouamt money, voutypnum smallint, vldgcode int, vounarr varchar(254), " _
+        & "BankSr SmallInt, isFrmAcc varchar(1))"
+    
+    CreatTable.CommandText = sTrsQl
+    CreatTable.Execute
+    
+    
+    sTrsQl = "CREATE INDEX LedgerIndex ON " & FileName1 _
+        & " (vouno)"
+    
+    CreatTable.CommandText = sTrsQl
+    CreatTable.Execute
+    
+    sTrsQl = "Create table " & FileName2 & " (Acccode int, Acchead varchar(100), " _
+        & "TotalCr money, TotalDr money)"
+        
+    CreatTable.CommandText = sTrsQl
+    CreatTable.Execute
+   
+    sTrsQl = "Create table " & FileName3 & " (voudate datetime, opbalcr money, opbaldr money, " _
+        & " cramt money, dramt money, clbalcr money, clbaldr money)"
+
+    CreatTable.CommandText = sTrsQl
+    CreatTable.Execute
+   
+End Sub
+
+Public Function Chngcolor(ByVal vv As TextBox, vb As ColorConstants, vw As ColorConstants)
+    vv.BackColor = vb
+    vv.ForeColor = vw
+End Function
+Function sqlconnection(adod As Adodc, AcHelpGrp As VSFlex8Ctl.VSFlexGrid)
+  adod.ConnectionString = compconn
+  Set AcHelpGrp.DataSource = adod
+End Function
+Function ToSQLDate(ByVal DateExpr, Optional ByVal RetuStr As String = "") As String
+Dim dt
+    dt = DateExpr
+    If Len(Trim(RetuStr)) = 0 Then RetuStr = "Null"
+
+    If Not IsDate(dt) Then
+        ToSQLDate = RetuStr
+        Exit Function
+    End If
+
+    dt = Format(dt, "yyyymmdd")
+    ToSQLDate = Encap(dt)
+End Function
+Function ToMsAccessDate(ByVal DateExpr)
+    Dim y, m, d, dt
+    dt = DateExpr
+    If Not IsDate(dt) Then
+        ToMsAccessDate = 0
+        Exit Function
+    End If
+    y = Year(dt)
+    m = Month(dt)
+    d = Day(dt)
+    
+    m = Format(m, "00")
+    d = Format(d, "00")
+    y = Format(y, "0000")
+    
+    dt = m & "/" & d & "/" & y
+    
+    ToMsAccessDate = "#" & dt & "#"
+End Function
+Sub xyz()
+    Dim DT1, DT2, sTrsQl
+    DT1 = #1/4/2006#
+    DT2 = #4/30/2006#
+    sTrsQl = "SELECT * FROM ANYTABLE WHERE DATEFLD BETWEEN " & ToMsAccessDate(DT1) & " AND " & ToSQLDate(DT2)
+    DT1 = Date
+End Sub
+Function GetMask() As String
+    GetMask = "##" & DateChr & "##" & DateChr & "####"
+End Function
+Public Function InitReport(rs As ADODB.Recordset, rptFileName As String, _
+    Optional ByVal Is1dayRep As Boolean = False) As CRPEAuto.Report
+    
+    Dim appl As New CRPEAuto.Application
+    Dim m_Report As CRPEAuto.Report
+    Set m_Report = appl.OpenReport(App.Path & "\" & rptFileName)
+    m_Report.DiscardSavedData
+    m_Report.Database.Tables(1).SetPrivateData 3, rs
+    Set InitReport = m_Report
+End Function
+Public Function InitReportSub(rptFileName As String, _
+    Optional ByVal Is1dayRep As Boolean = False) As CRPEAuto.Report
+    
+    Dim appl As New CRPEAuto.Application
+    Dim m_Report As CRPEAuto.Report
+    Set m_Report = appl.OpenReport(App.Path & "\" & rptFileName)
+    Set InitReportSub = m_Report
+End Function
+Public Sub ShowRpt(m_Report As CRPEAuto.Report)
+    Dim M_VIEW As CRPEAuto.View
+   
+    
+    Screen.MousePointer = vbHourglass
+    m_Report.ReadRecords
+    m_Report.PrintWindowOptions.HasPrintSetupButton = True
+    m_Report.PrintWindowOptions.HasSearchButton = True
+
+    Set M_VIEW = m_Report.Preview(, , , , , 16777216 Or 12582912 Or 524288 Or 8388608)
+    Set m_wind = M_VIEW.Parent
+
+    Screen.MousePointer = vbDefault
+End Sub
+Function EnblForm(f As Form, ByVal Yesno As Boolean)
+f.Enabled = Yesno
+If Yesno Then
+    f.MousePointer = vbDefault
+Else
+    f.MousePointer = vbHourglass
+End If
+
+End Function
+Public Sub FillUnit2Combo(ByVal parentform As Form, ByVal UnitCmbo As ComboBox)
+    If MainLdgDbf.State = 1 Then MainLdgDbf.Close
+    Set MainLdgDbf = compconn.Execute("pbwunit", , adCmdTable)
+    UnitCmbo.AddItem "ALL"
+    Do Until MainLdgDbf.EOF
+        UnitCmbo.AddItem MainLdgDbf!UNIT
+        MainLdgDbf.MoveNext
+    Loop
+    MainLdgDbf.Close
+    UnitCmbo.ListIndex = 0
+End Sub
+Private Sub ChangeDateFormat()
+    Dim dwLCID As Long
+    GetRegionalSettings
+    dwLCID = GetSystemDefaultLCID()
+    
+    If SetLocaleInfo(dwLCID, LOCALE_SSHORTDATE, "dd/MM/yyyy") _
+       = False Then
+       MsgBox "Failed"
+       Exit Sub
+    End If
+End Sub
+Private Sub GetRegionalSettings()
+' Retrieve the regional setting
+'    Dim SystemDefaultDateFormat  As String
+    Dim iRet1 As Long
+    Dim iRet2 As Long
+    Dim lpLCDataVar As String
+    Dim Pos As Integer
+    Dim Locale As Long
+    
+    Locale = GetUserDefaultLCID()
+    
+    'LOCALE_SDATE is the constant for the date separator 'as stated in declarations
+    'for any other locale setting just change the constant
+    'Function can also be re-written to take the
+    'locale SystemDefaultDateFormat  being requested as a parameter
+    
+    iRet1 = GetLocaleInfo(Locale, LOCALE_SSHORTDATE, _
+        lpLCDataVar, 0)
+    
+    SystemDefaultDateFormat = String$(iRet1, 0)
+    iRet2 = GetLocaleInfo(Locale, LOCALE_SSHORTDATE, SystemDefaultDateFormat, iRet1)
+    Pos = InStr(SystemDefaultDateFormat, Chr$(0))
+    If Pos > 0 Then
+        SystemDefaultDateFormat = Left$(SystemDefaultDateFormat, Pos - 1)
+    End If
+End Sub
+Public Sub ChangeDateFormatToSystemDefault()
+    Dim dwLCID As Long
+    dwLCID = GetSystemDefaultLCID()
+    
+    If SetLocaleInfo(dwLCID, LOCALE_SSHORTDATE, SystemDefaultDateFormat) _
+       = False Then
+       MsgBox "Failed"
+       Exit Sub
+    End If
+End Sub
+Function CVal(ByVal Expr) As Double
+    If IsNull(Expr) Then
+        Exit Function
+    End If
+    If Expr = vbNullChar Then
+        Exit Function
+    End If
+    If Expr = vbNullString Then
+        Exit Function
+    End If
+    CVal = Val(Expr)
+End Function
+Public Function ShowHelpMnu(idx As Integer, vshelp As VSFlex8Ctl.VSFlexGrid, vspict As PictureBox, inf As TextBox, GetQueryname As String, ParentFrm As Form, Optional hdctrl As PictureBox = "", Optional PRSTR As String = "0", Optional GetEnableCnd As Boolean = False, Optional IsHdCtrl As Boolean = True, Optional WidthMultiply As Integer = 1, Optional LoadRset As Boolean = True, Optional ishdtop As Long = 0)
+   Dim FindRow As Long
+   Dim Strng As String
+   Dim I As Long
+   If LoadRset = True Then LoadRecordSet GetQueryname, vshelp
+   
+   With vspict
+      If IsHdCtrl = True Then
+          .Top = ParentFrm.Top + (hdctrl.Height + 50)
+      Else
+          .Top = ishdtop
+      End If
+      
+      If IsHdCtrl = True Then
+         .Height = ParentFrm.Height - (.Top + 450)
+      Else
+         .Height = 4000
+      End If
+   End With
+
+   With vshelp
+      
+      FindRow = .FindRow(inf.text, 0, 0, False, False)
+      If FindRow = -1 Then FindRow = 0
+      If .Rows > 0 Then .Select FindRow, 0
+      If .Rows > 0 Then .ShowCell FindRow, 0
+      .AutoSize 0, 0
+            
+      If .ColWidth(0) < 5055 Then
+         .Width = 5055
+      Else
+         .Width = .ColWidth(0) + 50           '(inf.Width * WidthMultiply)
+      End If
+      .Top = 0
+      .Left = 0
+      If IsHdCtrl = True Then
+         .Height = vspict.Height - 25
+      Else
+         .Height = vspict.Height - 25 '9400
+      End If
+      .Enabled = GetEnableCnd
+   End With
+   
+   vshelp.ColWidth(0) = vshelp.Width        '(inf.Width * WidthMultiply)
+   vspict.Width = vshelp.ColWidth(0) + 100
+   vspict.Left = (ParentFrm.Width - (vshelp.Width))
+   If PRSTR = "0" Then vspict.Visible = True
+End Function
+Function Number() As Long
+    Number = 0#
+End Function
+Public Function ViewFromDB(ByVal id As String, ByVal TempPath As String, sTrsQl As String) As Boolean
+    'Dim cn As ADODB.Connection
+    Dim rs As ADODB.Recordset
+    
+    Dim strStream As ADODB.Stream
+'    Dim sTrsQl As String
+
+    'Set cn = New ADODB.Connection
+    'cn.ConnectionString = strConnString
+    'cn.Open
+    
+'    sTrsQl = "SELECT Picture, Description " & _
+                "FROM tblImages " & _
+                "WHERE ID = " & ID
+                
+    Set rs = New ADODB.Recordset
+    With rs
+        .ActiveConnection = compconn
+        .Source = sTrsQl
+        .Open
+    End With
+    
+    If Not (rs.BOF And rs.EOF) Then
+        Set strStream = New ADODB.Stream
+        strStream.Type = adTypeBinary
+        strStream.Open
+        
+        If IsNull(rs!imagename) = True Then
+            ViewFromDB = False
+        Else
+            strStream.Write rs!imagename
+            strStream.SaveToFile TempPath, adSaveCreateOverWrite
+            ViewFromDB = True
+        End If
+        
+        strStream.Close
+        Set strStream = Nothing
+    
+    End If
+    
+    rs.Close
+    Set rs = Nothing
+'
+'    cn.Close
+'    Set cn = Nothing
+    
+End Function
+Public Function CheckNegativeSalary(Optional ByVal mth As Integer = 4) As Boolean
+    If CVal(GetData("select COUNT(acccode) cnt from empsalarytrn where emth = " & mth _
+        & "and NETSALARY <0 ", MainLdgDbf, "cnt")) > 0 Then
+        CheckNegativeSalary = True
+        MsgBox "Please Check Negative Salary... "
+    Else
+        CheckNegativeSalary = False
+    End If
+End Function
+Public Function ValidateData(ByVal EntDt As Date, Optional ByVal uid As String = "I") As Boolean
+    Dim stDt As Date, enDt As Date, Vdbf As New Recordset, mSg As String
+    stDt = GetData("Select frentdt from freezerecord", Vdbf, "frentdt")
+    enDt = GetData("Select toentdt from freezerecord", Vdbf, "toentdt")
+    ValidateData = True
+    
+    If DataFreeze = True Then
+        MsgBox "Record Freezed, Unable to Insert/Update/Delete record(s) ....'"
+        ValidateData = False
+        Exit Function
+    End If
+    
+    Select Case uid
+        Case "I"
+            mSg = "Insert"
+        
+        Case "D"
+            mSg = "Delete"
+        
+        Case "U"
+            mSg = "Update"
+    End Select
+    
+    If EntDt >= stDt And EntDt <= enDt Then
+        MsgBox "Record Freezed, Unable to Insert/Update/Delete record(s) ....'"
+        ValidateData = False
+    End If
+End Function
+Public Function GujNum(Optional ByVal Numbr As String, Optional ByVal isAmt As Boolean = False) As String
+    Dim I As Integer
+    For I = 1 To Len(Numbr)
+        Select Case Mid(Numbr, I, 1)
+            Case "0"
+                GujNum = GujNum & "_"
+            
+            Case "1"
+                GujNum = GujNum & "!"
+            
+            Case "2"
+                GujNum = GujNum & "Z"
+            
+            Case "3"
+                GujNum = GujNum & "#"
+                
+            Case "4"
+                GujNum = GujNum & "$"
+                
+            Case "5"
+                GujNum = GujNum & "5"
+                
+            Case "6"
+                GujNum = GujNum & "&"
+                
+            Case "7"
+                GujNum = GujNum & "*"
+                
+            Case "8"
+                GujNum = GujNum & "("
+                
+            Case "9"
+                GujNum = GujNum & ")"
+            
+            Case ","
+                GujNum = GujNum & "4"
+            
+            
+            Case "."
+                GujNum = GujNum & "P"
+            
+            Case "/"
+                GujNum = GujNum & "q"
+            
+            Case Else
+                GujNum = GujNum & Mid(Numbr, I, 1)
+        End Select
+    Next
+    If isAmt = True Then GujNum = GujNum & "qv"
+
+End Function
+
+
+===== FILE: DisplaySettings.bas =====
+Attribute VB_Name = "SetDisplay"
+Option Explicit
+Type RECT
+x1 As Long
+y1 As Long
+x2 As Long
+y2 As Long
+End Type
+' NOTE: The following declare statements are case sensitive.
+Declare Function GetDesktopWindow Lib "User32" () As Long
+Declare Function GetWindowRect Lib "User32" _
+(ByVal hWnd As Long, rectangle As RECT) As Long
+'======================================================
+'This code shows how to change the screen resolution.
+'Call the function like this:
+' ChangeResolution 640, 480
+'This would change the screen resolution to 640 pixels x 480 pixels.
+'Note that
+'you can only change the resolution to values supported by the display.
+
+'Paste the following code into a module:'
+Private Declare Function ChangeDisplaySettings Lib "User32" Alias _
+"ChangeDisplaySettingsA" (lpDevMode As Any, ByVal dwFlags As Long) As Long
+Private Declare Function EnumDisplaySettings Lib "User32" Alias _
+"EnumDisplaySettingsA" (ByVal lpszDeviceName As Long, ByVal iModeNum As Long, lpDevMode As Any) As Boolean
+Const DM_PELSWIDTH = &H80000
+Const DM_PELSHEIGHT = &H100000
+Const CCFORMNAME = 32
+Const CCDEVICENAME = 32
+Private Type DEVMODE
+dmDeviceName As String * CCDEVICENAME
+dmSpecVersion As Integer
+dmDriverVersion As Integer
+dmSize As Integer
+dmDriverExtra As Integer
+dmFields As Long
+dmOrientation As Integer
+dmPaperSize As Integer
+dmPaperLength As Integer
+dmPaperWidth As Integer
+dmScale As Integer
+dmCopies As Integer
+dmDefaultSource As Integer
+dmPrintQuality As Integer
+dmColor As Integer
+dmDuplex As Integer
+dmYResolution As Integer
+dmTTOption As Integer
+dmCollate As Integer
+dmFormName As String * CCFORMNAME
+dmUnusedPadding As Integer
+dmBitsPerPel As Integer
+dmPelsWidth As Long
+dmPelsHeight As Long
+dmDisplayFlags As Long
+dmDisplayFrequency As Long
+End Type
+Public Function Change_Resolution(iWidth As Single, iHeight As Single)
+    Dim DevM As DEVMODE
+    Dim a As Boolean
+    Dim I As Long
+    Dim b As Long
+    I = 0
+    'Enumerate settings
+    Do
+    a = EnumDisplaySettings(0&, I&, DevM)
+    I = I + 1
+    Loop Until (a = False)
+    'Change settings
+    DevM.dmFields = DM_PELSWIDTH Or DM_PELSHEIGHT
+    DevM.dmPelsWidth = iWidth
+    DevM.dmPelsHeight = iHeight
+    b = ChangeDisplaySettings(DevM, 0)
+End Function
+'*********************************************************** ******
+' FUNCTION: GetScreenResolution()
+'
+' PURPOSE:
+' To determine the current screen size or resolution.
+'
+' RETURN:
+' The current screen resolution. Typically one of the following:
+' 640 x 480
+' 800 x 600
+' 1024 x 768
+'
+'*********************************************************** ******
+Function GetScreenResolution() As RECT
+    'Dim R As RECT
+    Dim hWnd As Long
+    Dim RetVal As Long
+    hWnd = GetDesktopWindow()
+    RetVal = GetWindowRect(hWnd, GetScreenResolution)
+    'GetScreenResolution = (R.x2 - R.x1) & "x" & (R.y2 - R.y1)
+End Function
+
+
+===== FILE: NewCmpCls.bas =====
+Attribute VB_Name = "NewCmpCls"
+Function SearchHelp(GetKey$, SearchTyp As Long, KeyAscii As Integer, AcHelpGrp As VSFlex8Ctl.VSFlexGrid) As Boolean
+   Select Case KeyAscii
+      Case 8
+         SearchHelp = True
+      Case Else
+         a = AcHelpGrp.FindRow(GetKey, 0, 0, False, False)
+         If a >= 0 Then
+            Select Case SearchTyp
+            Case 0
+               AcHelpGrp.Select a, 0
+               AcHelpGrp.ShowCell a, 0
+            Case 1
+               If AcHelpGrp.Rows > (a + 1) Then
+                  AcHelpGrp.Select a + 1, 0
+               End If
+            End Select
+            SearchHelp = True
+         End If
+       End Select
+End Function
+Function MoveKeysUpDwn(ByVal KeyCode As Integer, AcHelpGrp As VSFlex8Ctl.VSFlexGrid)
+Select Case KeyCode
+   Case 38
+      If AcHelpGrp.Row > 0 Then
+         AcHelpGrp.Select AcHelpGrp.Row - 1, 0
+         AcHelpGrp.ShowCell AcHelpGrp.Row, 0
+      End If
+   Case 40
+     If AcHelpGrp.Row + 1 < AcHelpGrp.Rows Then
+        AcHelpGrp.Select AcHelpGrp.Row + 1, 0
+        AcHelpGrp.ShowCell AcHelpGrp.Row, 0
+     End If
+End Select
+End Function
+
+
+
+===== FILE: Salary.bas =====
+Attribute VB_Name = "Salary"
+Option Explicit
+
+Public Function GetLastCshSr() As Long
+   Dim sTrsQl As String
+   Dim GetLastSrDbf As ADODB.Recordset
+   Set GetLastSrDbf = New ADODB.Recordset
+   sTrsQl = "Select max(isnull(vouno,0)) as MaxVou from voutran where voutypnum = 2"
+   GetLastSrDbf.Open sTrsQl, compconn, adOpenKeyset, adLockPessimistic
+   With GetLastSrDbf
+      If .EOF = False And .BOF = False Then
+         .MoveFirst
+         GetLastCshSr = IIf(IsNull(!maxvou), 0, !maxvou) + 1
+      Else
+         GetLastCshSr = 1
+      End If
+      .Close
+   End With
+   If GetLastSrDbf.State = 1 Then GetLastSrDbf.Close
+   Set GetLastSrDbf = Nothing
+End Function
+
+Public Function GetLastJrnSr() As Long
+   Dim sTrsQl As String
+   Dim GetLastSrDbf As ADODB.Recordset
+   Set GetLastSrDbf = New ADODB.Recordset
+   sTrsQl = "Select max(isnull(vouno,0)) as MaxVou from voutran where voutypnum = 4"
+   GetLastSrDbf.Open sTrsQl, compconn, adOpenKeyset, adLockPessimistic
+   With GetLastSrDbf
+      If .EOF = False And .BOF = False Then
+         .MoveFirst
+         GetLastJrnSr = IIf(IsNull(!maxvou), 0, !maxvou) + 1
+      Else
+         GetLastJrnSr = 1
+      End If
+      .Close
+   End With
+   If GetLastSrDbf.State = 1 Then GetLastSrDbf.Close
+   Set GetLastSrDbf = Nothing
+End Function
+
+
+

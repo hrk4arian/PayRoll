@@ -1,0 +1,6 @@
+{
+  "name": "Employee's Details - Payroll ERP",
+  "description": "Legacy VB6 Employee's Details payroll screen migrated to Rust Axum + SQLx PostgreSQL 16 backend and Classic VB6 React frontend.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

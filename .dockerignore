@@ -1,0 +1,15 @@
+.venv
+backend/.venv
+node_modules
+dist
+__pycache__
+*.pyc
+.git
+.env
+.env.*
+backend/.env
+backend/.env.*
+!.env.example
+!backend/.env.example
+.aistudio
+target
