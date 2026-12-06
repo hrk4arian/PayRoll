@@ -1,31 +1,59 @@
+import logging
 from datetime import date
+from decimal import Decimal
 
 from fastapi import APIRouter, Depends, File, Form, Query, Response, UploadFile, status
+from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
 from app.schemas import (
     AttachmentDeleteResponse,
     AttachmentItem,
+    AttendanceMatrixResponse,
+    AttendanceMatrixSaveRequest,
+    AttendanceMatrixSaveResponse,
+    BulkQuickAddPdfEmployeesRequest,
+    BulkQuickAddPdfEmployeesResponse,
+    CompanyProfileItem,
+    CompanyProfileListResponse,
+    CompanyProfilePayload,
+    DailyAttendanceEntryResponse,
+    DailyAttendanceEntrySaveRequest,
     DeleteResponse,
     EmployeeDetailResponse,
     EmployeeListItem,
     EmployeeMetaResponse,
     HealthResponse,
+    ItemMasterItem,
+    ItemMasterPayload,
+    JobRateItem,
+    JobRatePayload,
     LedgerBasicInfo,
     LedgerLookupItem,
+    MapPdfEmployeeRequest,
+    MapPdfEmployeeResponse,
     NextCodeResponse,
     PfBankResponse,
     PfBankUpdateRequest,
     PhotoStatusResponse,
+    PushAttendanceToSalaryRequest,
+    QuickAddPdfEmployeeRequest,
+    SalaryImportExistingResponse,
     SalaryPdfImportRequest,
     SalaryPdfImportResponse,
     SalaryPdfParseResponse,
+    SalarySheetCommitRequest,
+    SalarySheetCommitResponse,
+    SalarySheetPreviewResponse,
+    SalarySlipListResponse,
+    StatutoryReportResponse,
     UpsertEmployeeRequest,
 )
 from app.services import employee_service
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
 
 
 @router.get("/health", response_model=HealthResponse)
@@ -251,18 +279,38 @@ async def delete_attachment(
     return await employee_service.delete_attachment(db, ldgno, attachment_id)
 
 
+@router.get("/salary-import/check-existing", response_model=SalaryImportExistingResponse)
+async def check_existing_salary_import_endpoint(
+    month_year: str = Query(..., min_length=1),
+    company_id: int | None = Query(None),
+    db: AsyncSession = Depends(get_db),
+) -> SalaryImportExistingResponse:
+    return await employee_service.check_existing_salary_import(
+        db, month_year=month_year, company_id=company_id
+    )
+
+
 @router.post("/salary/parse-pdf", response_model=SalaryPdfParseResponse)
 async def parse_salary_pdf_endpoint(
     file: UploadFile = File(...),
     db: AsyncSession = Depends(get_db),
 ) -> SalaryPdfParseResponse:
-    data = await file.read()
-    return await employee_service.parse_salary_pdf(
-        db,
-        file_name=file.filename,
-        content_type=file.content_type,
-        data=data,
-    )
+    try:
+        data = await file.read()
+        return await employee_service.parse_salary_pdf(
+            db,
+            file_name=file.filename,
+            content_type=file.content_type,
+            data=data,
+        )
+    except employee_service.AppServiceError:
+        raise
+    except Exception as exc:
+        logger.exception("Unexpected error parsing salary PDF %s", file.filename)
+        return JSONResponse(
+            status_code=500,
+            content={"error": f"Failed to parse salary PDF: {exc}"},
+        )
 
 
 @router.post("/salary/import-pdf", response_model=SalaryPdfImportResponse)
@@ -270,4 +318,253 @@ async def import_salary_pdf_endpoint(
     payload: SalaryPdfImportRequest,
     db: AsyncSession = Depends(get_db),
 ) -> SalaryPdfImportResponse:
-    return await employee_service.import_salary_pdf_rows(db, payload)
+    try:
+        return await employee_service.import_salary_pdf_rows(db, payload)
+    except employee_service.AppServiceError:
+        raise
+    except Exception as exc:
+        logger.exception("Unexpected error importing salary PDF %s", payload.file_name)
+        return JSONResponse(
+            status_code=500,
+            content={"error": f"Failed to import salary PDF: {exc}"},
+        )
+
+
+@router.post("/salary/map-employee", response_model=MapPdfEmployeeResponse)
+async def map_pdf_employee_endpoint(
+    payload: MapPdfEmployeeRequest,
+    db: AsyncSession = Depends(get_db),
+) -> MapPdfEmployeeResponse:
+    return await employee_service.map_pdf_employee(db, payload)
+
+
+@router.post(
+    "/salary/quick-add-employee",
+    response_model=EmployeeDetailResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def quick_add_employee_endpoint(
+    payload: QuickAddPdfEmployeeRequest,
+    db: AsyncSession = Depends(get_db),
+) -> EmployeeDetailResponse:
+    return await employee_service.quick_add_employee_from_pdf(db, payload)
+
+
+@router.post(
+    "/salary/bulk-quick-add-employees",
+    response_model=BulkQuickAddPdfEmployeesResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def bulk_quick_add_employees_endpoint(
+    payload: BulkQuickAddPdfEmployeesRequest,
+    db: AsyncSession = Depends(get_db),
+) -> BulkQuickAddPdfEmployeesResponse:
+    return await employee_service.bulk_quick_add_employees_from_pdf(db, payload)
+
+
+@router.get("/companies", response_model=CompanyProfileListResponse)
+async def list_companies_endpoint(
+    db: AsyncSession = Depends(get_db),
+) -> CompanyProfileListResponse:
+    return await employee_service.list_companies(db)
+
+
+@router.post(
+    "/companies",
+    response_model=CompanyProfileItem,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_company_endpoint(
+    payload: CompanyProfilePayload,
+    db: AsyncSession = Depends(get_db),
+) -> CompanyProfileItem:
+    return await employee_service.create_company(db, payload)
+
+
+@router.put("/companies/{company_id}", response_model=CompanyProfileItem)
+async def update_company_endpoint(
+    company_id: int,
+    payload: CompanyProfilePayload,
+    db: AsyncSession = Depends(get_db),
+) -> CompanyProfileItem:
+    return await employee_service.update_company(db, company_id, payload)
+
+
+@router.post("/companies/{company_id}/activate", response_model=CompanyProfileItem)
+async def activate_company_endpoint(
+    company_id: int,
+    db: AsyncSession = Depends(get_db),
+) -> CompanyProfileItem:
+    return await employee_service.activate_company(db, company_id)
+
+
+@router.get("/salary-slips", response_model=SalarySlipListResponse)
+async def list_salary_slips_endpoint(
+    month_year: str | None = Query(default=None),
+    uniqid: str | None = Query(default=None),
+    ldgno: int | None = Query(default=None),
+    company_id: int | None = Query(default=None),
+    db: AsyncSession = Depends(get_db),
+) -> SalarySlipListResponse:
+    return await employee_service.get_salary_slips(
+        db,
+        month_year=month_year,
+        uniqid=uniqid,
+        ldgno=ldgno,
+        company_id=company_id,
+    )
+
+
+@router.get("/reports/statutory", response_model=StatutoryReportResponse)
+async def get_statutory_report_endpoint(
+    month_year: str | None = Query(default=None),
+    company_id: int | None = Query(default=None),
+    db: AsyncSession = Depends(get_db),
+) -> StatutoryReportResponse:
+    return await employee_service.get_statutory_report(
+        db,
+        month_year=month_year,
+        company_id=company_id,
+    )
+
+
+@router.post("/salary-sheet/preview", response_model=SalarySheetPreviewResponse)
+async def preview_salary_sheet_endpoint(
+    file: UploadFile = File(...),
+    month_year: str = Form("Oct - 2026"),
+    payment_date: date | None = Form(default=None),
+    working_days: Decimal = Form(default=Decimal("27.00")),
+    company_id: int | None = Form(default=None),
+    db: AsyncSession = Depends(get_db),
+) -> SalarySheetPreviewResponse:
+    data = await file.read()
+    return await employee_service.preview_salary_sheet(
+        db,
+        file_name=file.filename,
+        data=data,
+        month_year=month_year,
+        payment_date=payment_date,
+        working_days=working_days,
+        company_id=company_id,
+    )
+
+
+@router.post("/salary-sheet/commit", response_model=SalarySheetCommitResponse)
+async def commit_salary_sheet_endpoint(
+    payload: SalarySheetCommitRequest,
+    db: AsyncSession = Depends(get_db),
+) -> SalarySheetCommitResponse:
+    return await employee_service.commit_salary_sheet(db, payload)
+
+
+# ---------------------------------------------------------------------------
+# Item & Job Rate Master Endpoints
+# ---------------------------------------------------------------------------
+
+@router.get("/items", response_model=list[ItemMasterItem])
+async def list_items_endpoint(db: AsyncSession = Depends(get_db)) -> list[ItemMasterItem]:
+    return await employee_service.list_items(db)
+
+
+@router.post("/items", response_model=ItemMasterItem, status_code=status.HTTP_201_CREATED)
+async def create_item_endpoint(
+    payload: ItemMasterPayload,
+    db: AsyncSession = Depends(get_db),
+) -> ItemMasterItem:
+    return await employee_service.create_item(db, payload)
+
+
+@router.put("/items/{item_id}", response_model=ItemMasterItem)
+async def update_item_endpoint(
+    item_id: int,
+    payload: ItemMasterPayload,
+    db: AsyncSession = Depends(get_db),
+) -> ItemMasterItem:
+    return await employee_service.update_item(db, item_id, payload)
+
+
+@router.delete("/items/{item_id}", response_model=DeleteResponse)
+async def delete_item_endpoint(
+    item_id: int,
+    db: AsyncSession = Depends(get_db),
+) -> DeleteResponse:
+    return await employee_service.delete_item(db, item_id)
+
+
+@router.get("/job-rates", response_model=list[JobRateItem])
+async def list_job_rates_endpoint(
+    item_id: int | None = Query(default=None),
+    db: AsyncSession = Depends(get_db),
+) -> list[JobRateItem]:
+    return await employee_service.list_job_rates(db, item_id=item_id)
+
+
+@router.post("/job-rates", response_model=JobRateItem, status_code=status.HTTP_201_CREATED)
+async def create_job_rate_endpoint(
+    payload: JobRatePayload,
+    db: AsyncSession = Depends(get_db),
+) -> JobRateItem:
+    return await employee_service.create_job_rate(db, payload)
+
+
+@router.put("/job-rates/{job_rate_id}", response_model=JobRateItem)
+async def update_job_rate_endpoint(
+    job_rate_id: int,
+    payload: JobRatePayload,
+    db: AsyncSession = Depends(get_db),
+) -> JobRateItem:
+    return await employee_service.update_job_rate(db, job_rate_id, payload)
+
+
+@router.delete("/job-rates/{job_rate_id}", response_model=DeleteResponse)
+async def delete_job_rate_endpoint(
+    job_rate_id: int,
+    db: AsyncSession = Depends(get_db),
+) -> DeleteResponse:
+    return await employee_service.delete_job_rate(db, job_rate_id)
+
+
+# ---------------------------------------------------------------------------
+# Daily Attendance & Piece-Rate Work Endpoints
+# ---------------------------------------------------------------------------
+
+@router.get("/attendance/matrix", response_model=AttendanceMatrixResponse)
+async def get_attendance_matrix_endpoint(
+    month_year: str = Query("Oct-2026"),
+    company_id: int | None = Query(default=None),
+    db: AsyncSession = Depends(get_db),
+) -> AttendanceMatrixResponse:
+    return await employee_service.get_attendance_matrix(db, month_year=month_year, company_id=company_id)
+
+
+@router.post("/attendance/matrix", response_model=AttendanceMatrixSaveResponse)
+async def save_attendance_matrix_endpoint(
+    payload: AttendanceMatrixSaveRequest,
+    db: AsyncSession = Depends(get_db),
+) -> AttendanceMatrixSaveResponse:
+    return await employee_service.save_attendance_matrix(db, payload)
+
+
+@router.get("/attendance/entry", response_model=DailyAttendanceEntryResponse)
+async def get_daily_attendance_entry_endpoint(
+    uniqid: str = Query(...),
+    att_date: date = Query(...),
+    db: AsyncSession = Depends(get_db),
+) -> DailyAttendanceEntryResponse:
+    return await employee_service.get_daily_attendance_entry(db, uniqid=uniqid, att_date=att_date)
+
+
+@router.post("/attendance/entry", response_model=DailyAttendanceEntryResponse)
+async def save_daily_attendance_entry_endpoint(
+    payload: DailyAttendanceEntrySaveRequest,
+    db: AsyncSession = Depends(get_db),
+) -> DailyAttendanceEntryResponse:
+    return await employee_service.save_daily_attendance_entry(db, payload)
+
+
+@router.post("/attendance/push-to-salary-preview", response_model=SalarySheetPreviewResponse)
+async def push_attendance_to_salary_preview_endpoint(
+    payload: PushAttendanceToSalaryRequest,
+    db: AsyncSession = Depends(get_db),
+) -> SalarySheetPreviewResponse:
+    return await employee_service.push_attendance_to_salary_preview(db, payload)

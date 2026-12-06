@@ -43,13 +43,18 @@ MONTH_MAP = {
 def q2(value: Decimal | str | int | float | None) -> Decimal:
     if value is None or value == "":
         return Decimal("0.00")
-    if isinstance(value, Decimal):
-        return value.quantize(TWO_PLACES, rounding=ROUND_HALF_UP)
     try:
+        if isinstance(value, Decimal):
+            if not value.is_finite():
+                return Decimal("0.00")
+            return value.quantize(TWO_PLACES, rounding=ROUND_HALF_UP)
         cleaned = str(value).replace(",", "").strip()
-        if not cleaned:
+        if not cleaned or cleaned.lower() in ("nan", "inf", "-inf", "none", "null", "-"):
             return Decimal("0.00")
-        return Decimal(cleaned).quantize(TWO_PLACES, rounding=ROUND_HALF_UP)
+        dec = Decimal(cleaned)
+        if not dec.is_finite():
+            return Decimal("0.00")
+        return dec.quantize(TWO_PLACES, rounding=ROUND_HALF_UP)
     except (InvalidOperation, ValueError):
         return Decimal("0.00")
 
@@ -120,6 +125,8 @@ def _column_bucket(x0: float) -> str:
 
 
 def _subrow_index(dt: float) -> int:
+    if dt < -4.0 or dt >= 68.0:
+        return -1
     if dt < 8.0:
         return 0
     if dt < 24.0:
@@ -151,6 +158,7 @@ class ParsedSalaryRow:
     convy: Decimal = Decimal("0.00")
     education: Decimal = Decimal("0.00")
     ince_all: Decimal = Decimal("0.00")
+    inc_amt: Decimal = Decimal("0.00")
     wasing: Decimal = Decimal("0.00")
     ot_amt: Decimal = Decimal("0.00")
     total_allow: Decimal = Decimal("0.00")
@@ -313,7 +321,10 @@ def parse_salary_register_pdf(pdf_bytes: bytes) -> ParsedSalaryRegister:
                     if bucket in ("sr", "identity", "signature"):
                         continue
                     sub = _subrow_index(w["top"] - block_top)
-                    grid[(bucket, sub)] = w["text"]
+                    if sub < 0:
+                        continue
+                    if (bucket, sub) not in grid:
+                        grid[(bucket, sub)] = w["text"]
 
                 row.min_wage = q2(grid.get(("wages", 0)))
                 row.act_basic = q2(grid.get(("wages", 1)))

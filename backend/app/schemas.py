@@ -48,10 +48,13 @@ class EmployeeListItem(BaseModel):
     salarytype: str = "FIXED"
     salaryamt: MoneyDecimal = Decimal("0.00")
     rate: MoneyDecimal = Decimal("0.00")
+    daily_rate: MoneyDecimal = Decimal("0.00")
     grossrate: MoneyDecimal = Decimal("0.00")
     total_salary: MoneyDecimal = Decimal("0.00")
     paymode: str = "CASH"
     resigndt: date | None = None
+    uanno: str | None = ""
+    salaryname: str | None = ""
     has_photo: bool = False
     attachments_count: int = 0
 
@@ -131,6 +134,7 @@ class EmployeeRecord(BaseModel):
     salarytype: str = "FIXED"
     salaryamt: MoneyDecimal = Decimal("0.00")
     rate: MoneyDecimal = Decimal("0.00")
+    daily_rate: MoneyDecimal = Decimal("0.00")
     hra: MoneyDecimal = Decimal("0.00")
     hrarate: MoneyDecimal = Decimal("0.00")
     ca: MoneyDecimal = Decimal("0.00")
@@ -150,9 +154,10 @@ class EmployeeRecord(BaseModel):
     bankaccno: str = ""
     bankaccopdt: date | None = None
     ot: bool = False
-    pfno: str = ""
+    pfno: str | None = ""
+    uanno: str | None = ""
     wagelimitforpf: MoneyDecimal = Decimal("0.00")
-    esino: str = ""
+    esino: str | None = ""
     edlino: str = ""
     bloodgroup: str = ""
     form24code: int = 0
@@ -203,6 +208,25 @@ class SalaryTrnRow(BaseModel):
     netsalary: MoneyDecimal
     salarytopay: MoneyDecimal
     etds: MoneyDecimal
+    category: str = ""
+    salarytype: str = ""
+    min_wage: MoneyDecimal = Decimal("0.00")
+    act_basic: MoneyDecimal = Decimal("0.00")
+    pf_wages: MoneyDecimal = Decimal("0.00")
+    esi_wages: MoneyDecimal = Decimal("0.00")
+    hra: MoneyDecimal = Decimal("0.00")
+    medi: MoneyDecimal = Decimal("0.00")
+    convy: MoneyDecimal = Decimal("0.00")
+    education_all: MoneyDecimal = Decimal("0.00")
+    ince_all: MoneyDecimal = Decimal("0.00")
+    wasing: MoneyDecimal = Decimal("0.00")
+    total_allow: MoneyDecimal = Decimal("0.00")
+    wf: MoneyDecimal = Decimal("0.00")
+    fine: MoneyDecimal = Decimal("0.00")
+    damage: MoneyDecimal = Decimal("0.00")
+    other_deduc: MoneyDecimal = Decimal("0.00")
+    total_deduc: MoneyDecimal = Decimal("0.00")
+    payment_date: date | None = None
 
 
 class EmployeeDetailResponse(BaseModel):
@@ -239,6 +263,7 @@ class UpsertEmployeeRequest(BaseModel):
     salarytype: str = "FIXED"
     salaryamt: MoneyDecimal = Decimal("0.00")
     rate: MoneyDecimal = Decimal("0.00")
+    daily_rate: MoneyDecimal = Decimal("0.00")
     hra: MoneyDecimal = Decimal("0.00")
     hrarate: MoneyDecimal = Decimal("0.00")
     ca: MoneyDecimal = Decimal("0.00")
@@ -256,9 +281,10 @@ class UpsertEmployeeRequest(BaseModel):
     bankaccno: str = ""
     bankaccopdt: date | None = None
     ot: bool = False
-    pfno: str = ""
+    pfno: str | None = ""
+    uanno: str | None = ""
     wagelimitforpf: MoneyDecimal = Decimal("0.00")
-    esino: str = ""
+    esino: str | None = ""
     edlino: str = ""
     bloodgroup: str = ""
     form24code: int = 0
@@ -339,6 +365,7 @@ class SalaryPdfRow(BaseModel):
     convy: MoneyDecimal = Decimal("0.00")
     education: MoneyDecimal = Decimal("0.00")
     ince_all: MoneyDecimal = Decimal("0.00")
+    inc_amt: MoneyDecimal = Decimal("0.00")
     wasing: MoneyDecimal = Decimal("0.00")
     ot_amt: MoneyDecimal = Decimal("0.00")
     total_allow: MoneyDecimal = Decimal("0.00")
@@ -384,7 +411,16 @@ class SalaryPdfImportRequest(BaseModel):
     emthyr: date
     payment_date: date | None = None
     working_days: MoneyDecimal = Decimal("26.00")
+    replace_existing: bool = False
     rows: list[SalaryPdfRow]
+
+
+class SalaryImportExistingResponse(BaseModel):
+    month_year: str
+    emthyr: date
+    existing_count: int
+    has_existing: bool
+    company_id: int | None = None
 
 
 class SalaryPdfImportResponse(BaseModel):
@@ -394,6 +430,439 @@ class SalaryPdfImportResponse(BaseModel):
     updated_count: int
     skipped_unmatched_count: int
     imported_ldgno_list: list[int]
+
+
+class MapPdfEmployeeRequest(BaseModel):
+    ldgno: int
+    salaryname: str | None = ""
+    pfno: str | None = ""
+    esino: str | None = ""
+    uanno: str | None = ""
+
+
+class MapPdfEmployeeResponse(BaseModel):
+    employee: EmployeeRecord
+
+
+class QuickAddPdfEmployeeRequest(BaseModel):
+    empname: str
+    salaryname: str | None = ""
+    pfno: str | None = ""
+    esino: str | None = ""
+    uanno: str | None = ""
+    salaryamt: MoneyDecimal = Decimal("0.00")
+    rate: MoneyDecimal = Decimal("0.00")
+    daily_rate: MoneyDecimal = Decimal("0.00")
+    salarytype: str = "FIXED"
+    category: str = ""
+
+
+class BulkQuickAddItem(QuickAddPdfEmployeeRequest):
+    row_index: int
+
+
+class BulkQuickAddPdfEmployeesRequest(BaseModel):
+    items: list[BulkQuickAddItem]
+
+
+class BulkQuickAddCreatedItem(BaseModel):
+    row_index: int
+    employee: EmployeeRecord
+
+
+class BulkQuickAddPdfEmployeesResponse(BaseModel):
+    created: list[BulkQuickAddCreatedItem]
+
+
+class CompanyProfileItem(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    company_name: str
+    address: str = ""
+    category: str = ""
+    pf_no: str = ""
+    esi_no: str = ""
+    pan_no: str = ""
+    lin_no: str = ""
+    is_active: bool = False
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
+
+
+class CompanyProfileListResponse(BaseModel):
+    companies: list[CompanyProfileItem]
+    active_company: CompanyProfileItem | None = None
+
+
+class CompanyProfilePayload(BaseModel):
+    company_name: str
+    address: str | None = ""
+    category: str | None = ""
+    pf_no: str | None = ""
+    esi_no: str | None = ""
+    pan_no: str | None = ""
+    lin_no: str | None = ""
+    is_active: bool = False
+
+
+class SalarySlipItem(BaseModel):
+    sr_no: int
+    ldgno: int
+    uniqid: str = ""
+    empname: str
+    desg: str = ""
+    category: str = ""
+    pfno: str = ""
+    uanno: str = ""
+    esino: str = ""
+    month_year: str
+    emthyr: date | None = None
+    payment_date: date | None = None
+    act_wage: MoneyDecimal = Decimal("0.00")
+    min_wage: MoneyDecimal = Decimal("0.00")
+    working_days: MoneyDecimal = Decimal("0.00")
+    pres_days: MoneyDecimal = Decimal("0.00")
+    abs_days: MoneyDecimal = Decimal("0.00")
+    basic_da: MoneyDecimal = Decimal("0.00")
+    hra: MoneyDecimal = Decimal("0.00")
+    medi: MoneyDecimal = Decimal("0.00")
+    convy: MoneyDecimal = Decimal("0.00")
+    education: MoneyDecimal = Decimal("0.00")
+    ince_all: MoneyDecimal = Decimal("0.00")
+    inc_amt: MoneyDecimal = Decimal("0.00")
+    wasing: MoneyDecimal = Decimal("0.00")
+    ot: MoneyDecimal = Decimal("0.00")
+    pf: MoneyDecimal = Decimal("0.00")
+    esic: MoneyDecimal = Decimal("0.00")
+    wf: MoneyDecimal = Decimal("0.00")
+    pt: MoneyDecimal = Decimal("0.00")
+    it: MoneyDecimal = Decimal("0.00")
+    advan: MoneyDecimal = Decimal("0.00")
+    loan: MoneyDecimal = Decimal("0.00")
+    fine: MoneyDecimal = Decimal("0.00")
+    damage: MoneyDecimal = Decimal("0.00")
+    other_deduc: MoneyDecimal = Decimal("0.00")
+    gross: MoneyDecimal = Decimal("0.00")
+    total_deduction: MoneyDecimal = Decimal("0.00")
+    net_salary: MoneyDecimal = Decimal("0.00")
+
+
+class SalarySlipListResponse(BaseModel):
+    company: CompanyProfileItem | None = None
+    available_months: list[str]
+    slips: list[SalarySlipItem]
+
+
+class PfStatementRow(BaseModel):
+    sr: int
+    ldgno: int
+    uniqid: str = ""
+    uanno: str = ""
+    pfno: str = ""
+    empname: str
+    salaryname: str = ""
+    pf_wages: MoneyDecimal = Decimal("0.00")
+    pf_total: MoneyDecimal = Decimal("0.00")
+    pf_367: MoneyDecimal = Decimal("0.00")
+    pension_833: MoneyDecimal = Decimal("0.00")
+
+
+class PfStatementSummary(BaseModel):
+    total_pf_wages: MoneyDecimal = Decimal("0.00")
+    total_pf_12: MoneyDecimal = Decimal("0.00")
+    total_367: MoneyDecimal = Decimal("0.00")
+    total_833: MoneyDecimal = Decimal("0.00")
+    employees_with_pf: int = 0
+    employees_without_pf: int = 0
+    salary_without_pf: MoneyDecimal = Decimal("0.00")
+    ac_1_emp_12: MoneyDecimal = Decimal("0.00")
+    ac_1_er_367: MoneyDecimal = Decimal("0.00")
+    ac_10_pension_833: MoneyDecimal = Decimal("0.00")
+    ac_2_admin_050: MoneyDecimal = Decimal("0.00")
+    ac_21_edli_050: MoneyDecimal = Decimal("0.00")
+    total_challan: MoneyDecimal = Decimal("0.00")
+
+
+class EsicStatementRow(BaseModel):
+    sr: int
+    ldgno: int
+    uniqid: str = ""
+    esino: str = ""
+    empname: str
+    salaryname: str = ""
+    p_day: MoneyDecimal = Decimal("0.00")
+    esi_wages: MoneyDecimal = Decimal("0.00")
+    employee_share_075: MoneyDecimal = Decimal("0.00")
+
+
+class EsicStatementSummary(BaseModel):
+    total_esi_wages: MoneyDecimal = Decimal("0.00")
+    employee_075: MoneyDecimal = Decimal("0.00")
+    employer_325: MoneyDecimal = Decimal("0.00")
+    total_esic: MoneyDecimal = Decimal("0.00")
+    employees_covered: int = 0
+
+
+class PtStatementRow(BaseModel):
+    sr: int
+    ldgno: int
+    uniqid: str = ""
+    empname: str
+    salaryname: str = ""
+    gross: MoneyDecimal = Decimal("0.00")
+    pt: MoneyDecimal = Decimal("0.00")
+    remarks: str = ""
+
+
+class PtSlabBreakdownItem(BaseModel):
+    slab: MoneyDecimal = Decimal("0.00")
+    count: int = 0
+    amount: MoneyDecimal = Decimal("0.00")
+
+
+class PtStatementSummary(BaseModel):
+    total_employees: int = 0
+    total_gross: MoneyDecimal = Decimal("0.00")
+    total_pt: MoneyDecimal = Decimal("0.00")
+    slabs: list[PtSlabBreakdownItem]
+
+
+class StatutoryReportResponse(BaseModel):
+    company: CompanyProfileItem | None = None
+    month_year: str
+    available_months: list[str]
+    pf_rows: list[PfStatementRow]
+    pf_summary: PfStatementSummary
+    esic_rows: list[EsicStatementRow]
+    esic_summary: EsicStatementSummary
+    pt_rows: list[PtStatementRow]
+    pt_summary: PtStatementSummary
+
+
+class SalarySheetPreviewRow(BaseModel):
+    sr_no: int
+    source_sheet: str
+    sheet_code: str = ""
+    employee_name: str
+    category: str = "GENERAL"
+    salary_type: str = "DAILY WAGES"
+    daily_rate: MoneyDecimal = Decimal("0.00")
+    matched_ldgno: int | None = None
+    matched_uniqid: str = ""
+    matched_empname: str = ""
+    match_method: str = "unmatched"
+    match_status: str = "unmatched"
+    include: bool = True
+    pfno: str = ""
+    esino: str = ""
+    uanno: str = ""
+    min_wage: MoneyDecimal = Decimal("0.00")
+    act_basic: MoneyDecimal = Decimal("0.00")
+    pf_wages: MoneyDecimal = Decimal("0.00")
+    esi_wages: MoneyDecimal = Decimal("0.00")
+    p_day: MoneyDecimal = Decimal("0.00")
+    ot_hr: MoneyDecimal = Decimal("0.00")
+    basic_da: MoneyDecimal = Decimal("0.00")
+    hra: MoneyDecimal = Decimal("0.00")
+    medi: MoneyDecimal = Decimal("0.00")
+    convy: MoneyDecimal = Decimal("0.00")
+    education: MoneyDecimal = Decimal("0.00")
+    ince_all: MoneyDecimal = Decimal("0.00")
+    inc_amt: MoneyDecimal = Decimal("0.00")
+    wasing: MoneyDecimal = Decimal("0.00")
+    ot_amt: MoneyDecimal = Decimal("0.00")
+    total_allow: MoneyDecimal = Decimal("0.00")
+    gross: MoneyDecimal = Decimal("0.00")
+    pf: MoneyDecimal = Decimal("0.00")
+    esic: MoneyDecimal = Decimal("0.00")
+    it: MoneyDecimal = Decimal("0.00")
+    advance: MoneyDecimal = Decimal("0.00")
+    loan: MoneyDecimal = Decimal("0.00")
+    pt: MoneyDecimal = Decimal("0.00")
+    wf: MoneyDecimal = Decimal("0.00")
+    fine: MoneyDecimal = Decimal("0.00")
+    damage: MoneyDecimal = Decimal("0.00")
+    other_deduc: MoneyDecimal = Decimal("0.00")
+    total_deduc: MoneyDecimal = Decimal("0.00")
+    net_pay: MoneyDecimal = Decimal("0.00")
+
+
+class SalarySheetCategorySubtotal(BaseModel):
+    category: str
+    count: int
+    p_day: MoneyDecimal = Decimal("0.00")
+    basic_da: MoneyDecimal = Decimal("0.00")
+    gross: MoneyDecimal = Decimal("0.00")
+    pf: MoneyDecimal = Decimal("0.00")
+    esic: MoneyDecimal = Decimal("0.00")
+    pt: MoneyDecimal = Decimal("0.00")
+    total_deduc: MoneyDecimal = Decimal("0.00")
+    net_pay: MoneyDecimal = Decimal("0.00")
+
+
+class SalarySheetPreviewResponse(BaseModel):
+    company: CompanyProfileItem | None = None
+    file_name: str
+    month_year: str
+    emthyr: date
+    payment_date: date | None = None
+    working_days: MoneyDecimal = Decimal("27.00")
+    total_rows: int
+    matched_count: int
+    unmatched_count: int
+    category_subtotals: list[SalarySheetCategorySubtotal]
+    net_totals: SalarySheetCategorySubtotal
+    pt_slabs: list[PtSlabBreakdownItem]
+    warnings: list[str]
+    rows: list[SalarySheetPreviewRow]
+
+
+class SalarySheetCommitRequest(BaseModel):
+    file_name: str = ""
+    month_year: str
+    emthyr: date
+    payment_date: date | None = None
+    working_days: MoneyDecimal = Decimal("27.00")
+    company_id: int | None = None
+    rows: list[SalarySheetPreviewRow]
+
+
+class SalarySheetCommitResponse(BaseModel):
+    month_year: str
+    emthyr: date
+    inserted_count: int
+    updated_count: int
+    skipped_count: int
+    imported_ldgno_list: list[int]
+
+
+class JobRateItem(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    item_id: int
+    operation_name: str
+    rate_per_piece: MoneyDecimal = Decimal("0.00")
+    is_active: bool = True
+
+
+class JobRatePayload(BaseModel):
+    item_id: int
+    operation_name: str
+    rate_per_piece: MoneyDecimal = Decimal("0.00")
+    is_active: bool = True
+
+
+class ItemMasterItem(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    item_name: str
+    description: str = ""
+    is_active: bool = True
+    created_at: datetime | None = None
+    operations: list[JobRateItem] = []
+
+
+class ItemMasterPayload(BaseModel):
+    item_name: str
+    description: str | None = ""
+    is_active: bool = True
+
+
+class AttendanceDayMeta(BaseModel):
+    day: int
+    att_date: date
+    weekday: str
+    is_wednesday: bool = False
+
+
+class AttendanceMatrixRow(BaseModel):
+    ldgno: int
+    uniqid: str
+    empname: str
+    salarytype: str = "FIXED"
+    rate: MoneyDecimal = Decimal("0.00")
+    days: dict[str, str]
+    p_count: int = 0
+    a_count: int = 0
+    h_count: int = 0
+    l_count: int = 0
+    wo_count: int = 0
+    total_ot_hours: MoneyDecimal = Decimal("0.00")
+    total_piece_earning: MoneyDecimal = Decimal("0.00")
+
+
+class AttendanceMatrixResponse(BaseModel):
+    month_year: str
+    year: int
+    month: int
+    days_in_month: int
+    day_headers: list[AttendanceDayMeta]
+    employees: list[AttendanceMatrixRow]
+
+
+class AttendanceMatrixCell(BaseModel):
+    uniqid: str
+    att_date: date
+    status: str = ""
+
+
+class AttendanceMatrixSaveRequest(BaseModel):
+    month_year: str
+    company_id: int | None = None
+    cells: list[AttendanceMatrixCell]
+
+
+class AttendanceMatrixSaveResponse(BaseModel):
+    saved_count: int
+    month_year: str
+
+
+class PieceWorkRow(BaseModel):
+    id: int | None = None
+    item_id: int | None = None
+    job_rate_id: int | None = None
+    item_name: str
+    operation_name: str
+    rate_per_piece: MoneyDecimal = Decimal("0.00")
+    quantity: MoneyDecimal = Decimal("0.00")
+    amount: MoneyDecimal = Decimal("0.00")
+
+
+class DailyAttendanceEntryResponse(BaseModel):
+    ldgno: int
+    uniqid: str
+    empname: str
+    salarytype: str = "FIXED"
+    rate: MoneyDecimal = Decimal("0.00")
+    att_date: date
+    month_year: str
+    status: str = "P"
+    ot_hours: MoneyDecimal = Decimal("0.00")
+    day_earning: MoneyDecimal = Decimal("0.00")
+    ot_earning: MoneyDecimal = Decimal("0.00")
+    piece_earning: MoneyDecimal = Decimal("0.00")
+    remarks: str = ""
+    piece_items: list[PieceWorkRow] = []
+
+
+class DailyAttendanceEntrySaveRequest(BaseModel):
+    company_id: int | None = None
+    uniqid: str
+    att_date: date
+    status: str = "P"
+    ot_hours: MoneyDecimal = Decimal("0.00")
+    remarks: str | None = ""
+    piece_items: list[PieceWorkRow] = []
+
+
+class PushAttendanceToSalaryRequest(BaseModel):
+    month_year: str
+    payment_date: date | None = None
+    working_days: MoneyDecimal = Decimal("27.00")
+    company_id: int | None = None
 
 
 class HealthResponse(BaseModel):

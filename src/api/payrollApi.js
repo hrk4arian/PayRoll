@@ -137,6 +137,12 @@ export function getEmployeeAttachmentUrl(ldgno, attachmentId, download = false) 
   return download ? `${base}?download=true` : base;
 }
 
+export function checkExistingSalaryImport({ month_year, company_id = null }) {
+  const qs = new URLSearchParams({ month_year: month_year || '' });
+  if (company_id) qs.set('company_id', String(company_id));
+  return requestJson(`${API_BASE}/salary-import/check-existing?${qs.toString()}`);
+}
+
 export function parseSalaryPdf(file) {
   const formData = new FormData();
   formData.append('file', file);
@@ -148,6 +154,193 @@ export function parseSalaryPdf(file) {
 
 export function importSalaryPdf(payload) {
   return requestJson(`${API_BASE}/salary/import-pdf`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function mapPdfEmployee(payload) {
+  return requestJson(`${API_BASE}/salary/map-employee`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function quickAddPdfEmployee(payload) {
+  return requestJson(`${API_BASE}/salary/quick-add-employee`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function bulkQuickAddPdfEmployees(items) {
+  return requestJson(`${API_BASE}/salary/bulk-quick-add-employees`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ items }),
+  });
+}
+
+export function fetchCompanies() {
+  return requestJson(`${API_BASE}/companies`);
+}
+
+export function createCompany(payload) {
+  return requestJson(`${API_BASE}/companies`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateCompany(companyId, payload) {
+  return requestJson(`${API_BASE}/companies/${encodeURIComponent(companyId)}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function activateCompany(companyId) {
+  return requestJson(`${API_BASE}/companies/${encodeURIComponent(companyId)}/activate`, {
+    method: 'POST',
+  });
+}
+
+export function fetchSalarySlips({ month_year = '', uniqid = '', ldgno = null, company_id = null } = {}) {
+  const params = new URLSearchParams();
+  if (month_year) params.set('month_year', month_year);
+  if (uniqid) params.set('uniqid', uniqid);
+  if (ldgno !== null && ldgno !== undefined && ldgno !== '') params.set('ldgno', String(ldgno));
+  if (company_id !== null && company_id !== undefined && company_id !== '') {
+    params.set('company_id', String(company_id));
+  }
+  const qs = params.toString();
+  return requestJson(`${API_BASE}/salary-slips${qs ? `?${qs}` : ''}`);
+}
+
+export function fetchStatutoryReport({ month_year = '', company_id = null } = {}) {
+  const params = new URLSearchParams();
+  if (month_year) params.set('month_year', month_year);
+  if (company_id !== null && company_id !== undefined && company_id !== '') {
+    params.set('company_id', String(company_id));
+  }
+  const qs = params.toString();
+  return requestJson(`${API_BASE}/reports/statutory${qs ? `?${qs}` : ''}`);
+}
+
+export function previewSalarySheet({
+  file,
+  month_year = 'Oct - 2026',
+  payment_date = '',
+  working_days = '27.00',
+  company_id = null,
+}) {
+  const formData = new FormData();
+  formData.append('file', file);
+  formData.append('month_year', month_year);
+  if (payment_date) formData.append('payment_date', payment_date);
+  formData.append('working_days', String(working_days || '27.00'));
+  if (company_id !== null && company_id !== undefined && company_id !== '') {
+    formData.append('company_id', String(company_id));
+  }
+  return requestJson(`${API_BASE}/salary-sheet/preview`, {
+    method: 'POST',
+    body: formData,
+  });
+}
+
+export function commitSalarySheet(payload) {
+  return requestJson(`${API_BASE}/salary-sheet/commit`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function fetchItems() {
+  return requestJson(`${API_BASE}/items`);
+}
+
+export function createItem(payload) {
+  return requestJson(`${API_BASE}/items`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateItem(itemId, payload) {
+  return requestJson(`${API_BASE}/items/${encodeURIComponent(itemId)}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteItem(itemId) {
+  return requestJson(`${API_BASE}/items/${encodeURIComponent(itemId)}`, {
+    method: 'DELETE',
+  });
+}
+
+export function createJobRate(payload) {
+  return requestJson(`${API_BASE}/job-rates`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateJobRate(jobRateId, payload) {
+  return requestJson(`${API_BASE}/job-rates/${encodeURIComponent(jobRateId)}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteJobRate(jobRateId) {
+  return requestJson(`${API_BASE}/job-rates/${encodeURIComponent(jobRateId)}`, {
+    method: 'DELETE',
+  });
+}
+
+export function fetchAttendanceMatrix({ month_year = 'Oct-2026', company_id = null } = {}) {
+  const params = new URLSearchParams();
+  if (month_year) params.set('month_year', month_year);
+  if (company_id !== null && company_id !== undefined && company_id !== '') {
+    params.set('company_id', String(company_id));
+  }
+  return requestJson(`${API_BASE}/attendance/matrix?${params.toString()}`);
+}
+
+export function saveAttendanceMatrix(payload) {
+  return requestJson(`${API_BASE}/attendance/matrix`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function fetchDailyAttendanceEntry({ uniqid, att_date }) {
+  const params = new URLSearchParams({ uniqid, att_date });
+  return requestJson(`${API_BASE}/attendance/entry?${params.toString()}`);
+}
+
+export function saveDailyAttendanceEntry(payload) {
+  return requestJson(`${API_BASE}/attendance/entry`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function pushAttendanceToSalaryPreview(payload) {
+  return requestJson(`${API_BASE}/attendance/push-to-salary-preview`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),

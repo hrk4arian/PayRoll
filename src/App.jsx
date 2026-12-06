@@ -2,36 +2,45 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Building2,
+  Calendar,
   Camera,
   CheckCircle2,
   Download,
   ExternalLink,
   Eye,
+  FileSpreadsheet,
   FileText,
   History,
   IndianRupee,
   Keyboard,
   Landmark,
+  LayoutDashboard,
   Lock,
   LogOut,
+  Menu,
   Paperclip,
   Pencil,
   Plus,
+  Printer,
   RefreshCw,
   Save,
   Search,
+  Settings,
   ShieldCheck,
   Trash2,
   Upload,
   User,
   Users,
+  Wrench,
   X,
 } from 'lucide-react';
 import {
+  activateCompany,
   createEmployee,
   deleteEmployee,
   deleteEmployeeAttachment,
   deleteEmployeePhoto,
+  fetchCompanies,
   fetchEmployeeAttachments,
   fetchEmployeeDetail,
   fetchEmployeeMeta,
@@ -40,6 +49,7 @@ import {
   fetchPfBank,
   getEmployeeAttachmentUrl,
   getEmployeePhotoUrl,
+  checkExistingSalaryImport,
   importSalaryPdf,
   parseSalaryPdf,
   updateEmployee,
@@ -48,11 +58,19 @@ import {
   uploadEmployeePhoto,
 } from './api/payrollApi';
 import AttachmentPreviewModal from './components/AttachmentPreviewModal';
+import CompanyProfileModal from './components/CompanyProfileModal';
+import DailyAttendanceView from './components/DailyAttendanceView';
 import DateMaskInput, { isoToDisplayDate } from './components/DateMaskInput';
 import EpfForm19Modal from './components/EpfForm19Modal';
 import GujaratiKeyboardPopover from './components/GujaratiKeyboardPopover';
+import ItemJobRateView from './components/ItemJobRateView';
 import PayrollHistoryGrid from './components/PayrollHistoryGrid';
+import SalaryDetailsView from './components/SalaryDetailsView';
 import SalaryPdfImportModal from './components/SalaryPdfImportModal';
+import SalarySheetImportModal from './components/SalarySheetImportModal';
+import SalarySlipPrintView from './components/SalarySlipPrintView';
+import StatutoryReportModal from './components/StatutoryReportModal';
+import WageRegisterPrintView from './components/WageRegisterPrintView';
 import {
   transliterateInlineGujarati,
   transliterateToGujarati,
@@ -176,6 +194,7 @@ function createEmptyForm(stdLoan = 300, uniqid = '') {
     bankaccopdt: null,
     ot: true,
     pfno: '',
+    uanno: '',
     wagelimitforpf: '0',
     esino: '',
     edlino: '',
@@ -236,6 +255,7 @@ function employeeToForm(emp) {
     bankaccopdt: emp.bankaccopdt || null,
     ot: Boolean(emp.ot),
     pfno: emp.pfno || '',
+    uanno: emp.uanno || '',
     wagelimitforpf: fmtNum(emp.wagelimitforpf),
     esino: emp.esino || '',
     edlino: emp.edlino || '',
@@ -320,6 +340,23 @@ export default function App() {
   const [parsingSalaryPdf, setParsingSalaryPdf] = useState(false);
   const [importingSalaryPdf, setImportingSalaryPdf] = useState(false);
   const [salaryPdfPreview, setSalaryPdfPreview] = useState(null);
+  const [pendingPdfReplace, setPendingPdfReplace] = useState(null);
+  const [replaceExistingPdf, setReplaceExistingPdf] = useState(false);
+
+  // Company profile & active company state
+  const [companies, setCompanies] = useState([]);
+  const [activeCompany, setActiveCompany] = useState(null);
+  const [companyModalOpen, setCompanyModalOpen] = useState(false);
+  const [slipFilter, setSlipFilter] = useState(null); // null | { ldgno, uniqid, month_year }
+  const [statutoryModalOpen, setStatutoryModalOpen] = useState(false);
+
+  // Dashboard sidebar & section navigation
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [activeSection, setActiveSection] = useState('employees'); // 'employees' | 'salary' | 'attendance' | 'items'
+  const [salaryRefreshKey, setSalaryRefreshKey] = useState(0);
+  const [sheetImportOpen, setSheetImportOpen] = useState(false);
+  const [sheetInitialPreview, setSheetInitialPreview] = useState(null);
+  const [wageRegisterState, setWageRegisterState] = useState(null); // null | { previewOverride }
 
   // Inline guards / confirmations
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
@@ -487,15 +524,31 @@ export default function App() {
     }
   }, [clearStagedAttachments, resetAttachmentDraft, resetPhotoState]);
 
+  const refreshCompanies = useCallback(async () => {
+    try {
+      const res = await fetchCompanies();
+      setCompanies(res.companies || []);
+      setActiveCompany(res.active_company || null);
+    } catch {
+      // keep existing state on transient error
+    }
+  }, []);
+
   // Initial load
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
-        const [metaData, list] = await Promise.all([fetchEmployeeMeta(), fetchEmployees('')]);
+        const [metaData, list, companyData] = await Promise.all([
+          fetchEmployeeMeta(),
+          fetchEmployees(''),
+          fetchCompanies().catch(() => ({ companies: [], active_company: null })),
+        ]);
         if (cancelled) return;
         setMeta(metaData);
         setEmployees(list);
+        setCompanies(companyData.companies || []);
+        setActiveCompany(companyData.active_company || null);
         if (list.length > 0) {
           await loadEmployee(list[0].ldgno, 'view');
         } else {
@@ -946,6 +999,7 @@ export default function App() {
       bankaccopdt: form.paymode === 'BANK' ? form.bankaccopdt : null,
       ot: Boolean(form.ot),
       pfno: form.pfno,
+      uanno: form.uanno,
       wagelimitforpf: pfIsSet ? toNum(form.wagelimitforpf) : 0,
       esino: form.esino,
       edlino: form.edlino,
@@ -1249,7 +1303,20 @@ export default function App() {
     setBanner(null);
     try {
       const parsed = await parseSalaryPdf(file);
-      setSalaryPdfPreview(parsed);
+      const existing = await checkExistingSalaryImport({
+        month_year: parsed.month_label,
+        company_id: activeCompany?.id || null,
+      }).catch(() => ({ has_existing: false, existing_count: 0 }));
+
+      if (existing?.has_existing && existing.existing_count > 0) {
+        setPendingPdfReplace({
+          parsed,
+          existingCount: existing.existing_count,
+        });
+      } else {
+        setReplaceExistingPdf(false);
+        setSalaryPdfPreview(parsed);
+      }
     } catch (err) {
       showError(err.message || 'Failed to parse salary register PDF.');
     } finally {
@@ -1268,9 +1335,12 @@ export default function App() {
         emthyr: salaryPdfPreview.emthyr,
         payment_date: salaryPdfPreview.payment_date,
         working_days: salaryPdfPreview.working_days,
+        replace_existing: replaceExistingPdf,
         rows: reviewedRows,
       });
       setSalaryPdfPreview(null);
+      setReplaceExistingPdf(false);
+      setSalaryRefreshKey((k) => k + 1);
       if (form.ldgno) {
         await loadEmployee(form.ldgno, mode);
       }
@@ -1290,47 +1360,270 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-slate-100 text-slate-900 flex flex-col">
+      {/* Hidden shared PDF input for Salary Register import */}
+      <input
+        ref={salaryPdfInputRef}
+        type="file"
+        accept=".pdf,application/pdf"
+        onChange={handleSalaryPdfFileChange}
+        className="hidden"
+      />
+
       {/* Top Application Bar */}
-      <header className="bg-white border-b border-slate-200 px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3 shadow-xs">
-        <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-lg bg-indigo-600 text-white flex items-center justify-center shadow-xs">
-            <Users className="w-5 h-5" />
+      <header className="bg-white border-b border-slate-200 px-4 sm:px-5 py-2.5 grid grid-cols-1 md:grid-cols-[auto_1fr_auto] items-center gap-3 shadow-xs print:hidden">
+        {/* Left: Sidebar Toggle + Compact App Title */}
+        <div className="flex items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => setSidebarOpen((open) => !open)}
+            aria-label="Toggle navigation sidebar"
+            title="Toggle sidebar"
+            className="p-2 rounded-lg border border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition cursor-pointer"
+          >
+            <Menu className="w-4 h-4" />
+          </button>
+          <div className="w-8 h-8 rounded-lg bg-indigo-600 text-white flex items-center justify-center shadow-xs shrink-0">
+            <Users className="w-4 h-4" />
           </div>
           <div>
-            <h1 className="text-base font-bold text-slate-900 leading-tight">
-              Employee Payroll Master
+            <h1 className="text-sm font-bold text-slate-900 leading-tight">
+              Employee Payroll
             </h1>
-            <p className="text-xs text-slate-500">
-              Standalone Employee Entry, 26-Day Rate Calculator &amp; Salary History
+            <p className="text-[11px] text-slate-500 leading-tight">
+              Payroll &amp; Statutory ERP
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-2 text-xs text-slate-500">
-          <input
-            ref={salaryPdfInputRef}
-            type="file"
-            accept=".pdf,application/pdf"
-            onChange={handleSalaryPdfFileChange}
-            className="hidden"
-          />
-          <button
-            type="button"
-            disabled={parsingSalaryPdf}
-            onClick={() => salaryPdfInputRef.current?.click()}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 transition cursor-pointer disabled:opacity-50"
-          >
-            <Upload className="w-3.5 h-3.5" />
-            {parsingSalaryPdf ? 'Parsing Salary PDF…' : 'Upload Salary PDF'}
-          </button>
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-100 px-3 py-1 font-medium text-slate-700 border border-slate-200">
+        {/* Center: Larger Active Company Name + Switcher */}
+        <div className="flex flex-col items-center justify-center text-center min-w-0">
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            <span className="text-lg sm:text-xl font-bold tracking-tight text-slate-900 truncate max-w-[460px]">
+              {activeCompany?.company_name || 'No Active Company'}
+            </span>
+            <select
+              id="active-company-select"
+              aria-label="Active Company"
+              value={activeCompany?.id || ''}
+              onChange={async (e) => {
+                const nextId = Number(e.target.value);
+                if (!nextId) return;
+                try {
+                  await activateCompany(nextId);
+                  await refreshCompanies();
+                  const chosen = companies.find((c) => c.id === nextId);
+                  showSuccess(`Active company switched to ${chosen?.company_name || nextId}.`);
+                } catch (err) {
+                  showError(err.message || 'Failed to switch active company.');
+                }
+              }}
+              className="rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700 max-w-[200px] focus:border-indigo-500 focus:bg-white focus:outline-none"
+            >
+              {companies.length === 0 ? (
+                <option value="">No company configured</option>
+              ) : (
+                companies.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.company_name}
+                  </option>
+                ))
+              )}
+            </select>
+          </div>
+        </div>
+
+        {/* Right: Gear Icon (Company Profile Settings), Standard Workdays, Quit */}
+        <div className="flex items-center justify-end gap-2 text-xs text-slate-500">
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-100 px-3 py-1 font-medium text-slate-700 border border-slate-200 whitespace-nowrap">
             Standard Workdays: <strong className="text-slate-900">{workdays}</strong>
           </span>
+          <button
+            type="button"
+            onClick={() => setCompanyModalOpen(true)}
+            aria-label="Company Profile Settings"
+            title="Company Profile Settings"
+            className="p-2 rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 hover:text-indigo-700 transition cursor-pointer"
+          >
+            <Settings className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            onClick={handleQuitClick}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition cursor-pointer"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            Quit
+          </button>
         </div>
       </header>
 
-      {/* Split-Pane Main Workspace */}
-      <div className="flex-1 max-w-[1440px] w-full mx-auto p-4 sm:p-5 grid grid-cols-1 lg:grid-cols-[320px_1fr] xl:grid-cols-[350px_1fr] gap-5 items-start">
+      {/* Main Layout: Left Navigation Sidebar + Workspace */}
+      <div className="flex-1 flex min-h-0">
+        {sidebarOpen && (
+          <nav
+            aria-label="Payroll Dashboard Navigation"
+            className="w-60 shrink-0 bg-white border-r border-slate-200 p-3 space-y-4 print:hidden"
+          >
+            <div>
+              <div className="px-2.5 py-1.5 flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                <LayoutDashboard className="w-3.5 h-3.5" />
+                Dashboard
+              </div>
+              <div className="mt-1 space-y-1">
+                <button
+                  type="button"
+                  onClick={() => setActiveSection('employees')}
+                  className={`w-full flex items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-semibold transition cursor-pointer ${
+                    activeSection === 'employees'
+                      ? 'bg-indigo-50 text-indigo-700 border border-indigo-200/80'
+                      : 'text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  <Users className="w-4 h-4 shrink-0" />
+                  Employee Details
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveSection('salary')}
+                  className={`w-full flex items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-semibold transition cursor-pointer ${
+                    activeSection === 'salary'
+                      ? 'bg-indigo-50 text-indigo-700 border border-indigo-200/80'
+                      : 'text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  <FileSpreadsheet className="w-4 h-4 shrink-0" />
+                  Salary Details
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveSection('attendance')}
+                  className={`w-full flex items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-semibold transition cursor-pointer ${
+                    activeSection === 'attendance'
+                      ? 'bg-indigo-50 text-indigo-700 border border-indigo-200/80'
+                      : 'text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  <Calendar className="w-4 h-4 shrink-0" />
+                  Daily Attendance
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveSection('items')}
+                  className={`w-full flex items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-semibold transition cursor-pointer ${
+                    activeSection === 'items'
+                      ? 'bg-indigo-50 text-indigo-700 border border-indigo-200/80'
+                      : 'text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  <Wrench className="w-4 h-4 shrink-0" />
+                  Item &amp; Job Rates
+                </button>
+              </div>
+            </div>
+
+            <div className="pt-2 border-t border-slate-200">
+              <div className="px-2.5 py-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                Reports
+              </div>
+              <div className="mt-1 space-y-1">
+                <button
+                  type="button"
+                  onClick={() => setSlipFilter({ ldgno: null, month_year: '' })}
+                  className="w-full flex items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 transition cursor-pointer"
+                >
+                  <Printer className="w-4 h-4 text-indigo-600 shrink-0" />
+                  Monthly Slips
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setStatutoryModalOpen(true)}
+                  className="w-full flex items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 transition cursor-pointer"
+                >
+                  <FileText className="w-4 h-4 text-emerald-600 shrink-0" />
+                  Statutory Reports
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setWageRegisterState({ previewOverride: null })}
+                  className="w-full flex items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 transition cursor-pointer"
+                >
+                  <FileSpreadsheet className="w-4 h-4 text-slate-600 shrink-0" />
+                  Wage Register (Form-1/13)
+                </button>
+              </div>
+            </div>
+          </nav>
+        )}
+
+        <div className="flex-1 min-w-0">
+          {activeSection === 'items' ? (
+            <div className="max-w-[1440px] w-full mx-auto p-4 sm:p-5">
+              <ItemJobRateView />
+            </div>
+          ) : activeSection === 'attendance' ? (
+            <div className="max-w-[1440px] w-full mx-auto p-4 sm:p-5">
+              <DailyAttendanceView
+                activeCompany={activeCompany}
+                onPushToSalaryPreview={(preview) => {
+                  setSheetInitialPreview(preview);
+                  setSheetImportOpen(true);
+                }}
+              />
+            </div>
+          ) : activeSection === 'salary' ? (
+            <div className="max-w-[1440px] w-full mx-auto p-4 sm:p-5 space-y-4">
+              {banner && (
+                <div
+                  role="status"
+                  className={`rounded-xl border px-4 py-3 text-xs flex items-center justify-between gap-3 ${
+                    banner.type === 'error'
+                      ? 'bg-rose-50 border-rose-200 text-rose-800'
+                      : banner.type === 'success'
+                        ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                        : 'bg-sky-50 border-sky-200 text-sky-800'
+                  }`}
+                >
+                  <span>{banner.message}</span>
+                  <button
+                    type="button"
+                    onClick={() => setBanner(null)}
+                    className="p-0.5 rounded hover:bg-black/5 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+              <SalaryDetailsView
+                activeCompany={activeCompany}
+                refreshKey={salaryRefreshKey}
+                parsingSalaryPdf={parsingSalaryPdf}
+                onUploadSalaryPdf={() => salaryPdfInputRef.current?.click()}
+                onImportSalarySheet={() => {
+                  setSheetInitialPreview(null);
+                  setSheetImportOpen(true);
+                }}
+                onPrintWageRegister={() => setWageRegisterState({ previewOverride: null })}
+                onPrintSlip={(slip) =>
+                  setSlipFilter({
+                    ldgno: slip.ldgno,
+                    month_year: slip.month_year,
+                  })
+                }
+                onPrintMonthlySlips={(monthYear) =>
+                  setSlipFilter({
+                    ldgno: null,
+                    month_year: monthYear || '',
+                  })
+                }
+                onOpenEmployee={async (ldgno) => {
+                  setActiveSection('employees');
+                  await loadEmployee(ldgno, 'view');
+                }}
+              />
+            </div>
+          ) : (
+            /* Split-Pane Employee Details Workspace */
+            <div className="max-w-[1440px] w-full mx-auto p-4 sm:p-5 grid grid-cols-1 lg:grid-cols-[320px_1fr] xl:grid-cols-[350px_1fr] gap-5 items-start">
         {/* LEFT RAIL: Searchable Employee Directory */}
         <aside className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden flex flex-col lg:sticky lg:top-4 lg:max-h-[calc(100vh-110px)]">
           <div className="p-3.5 border-b border-slate-200 space-y-2.5">
@@ -2354,7 +2647,8 @@ export default function App() {
                           htmlFor="field-rate"
                           className="block text-xs font-medium text-slate-700 mb-1"
                         >
-                          Daily Rate (÷ {workdays}) {isDailyWages && <span className="text-rose-500">*</span>}
+                          {isDailyWages ? 'Daily Rate (Roj / Day)' : `Daily Rate (÷ ${workdays})`}{' '}
+                          {isDailyWages && <span className="text-rose-500">*</span>}
                         </label>
                         <input
                           ref={registerRef('rate')}
@@ -2638,7 +2932,7 @@ export default function App() {
                           htmlFor="field-salaryname"
                           className="block text-xs font-medium text-slate-700 mb-1"
                         >
-                          Salary Cost Center / Head Label (Optional)
+                          Salary Name (Register Match Name)
                         </label>
                         <input
                           id="field-salaryname"
@@ -2648,7 +2942,7 @@ export default function App() {
                           onChange={(e) =>
                             setForm((prev) => ({ ...prev, salaryname: e.target.value }))
                           }
-                          placeholder="e.g. Direct Factory Wages"
+                          placeholder="Exact name as printed in Salary Register PDF (auto-matched on upload)"
                           className={inputBaseClass}
                         />
                       </div>
@@ -2672,6 +2966,23 @@ export default function App() {
                           onChange={(e) =>
                             setForm((prev) => ({ ...prev, pfno: e.target.value }))
                           }
+                          className={inputBaseClass}
+                        />
+                      </div>
+
+                      <div>
+                        <label htmlFor="field-uanno" className="block text-xs font-medium text-slate-700 mb-1">
+                          UAN No.
+                        </label>
+                        <input
+                          id="field-uanno"
+                          type="text"
+                          disabled={isFormLocked}
+                          value={form.uanno}
+                          onChange={(e) =>
+                            setForm((prev) => ({ ...prev, uanno: e.target.value }))
+                          }
+                          placeholder="12-digit UAN"
                           className={inputBaseClass}
                         />
                       </div>
@@ -3203,23 +3514,51 @@ export default function App() {
                           Ordered chronologically by month
                         </span>
                       </div>
-                      <button
-                        type="button"
-                        disabled={parsingSalaryPdf}
-                        onClick={() => salaryPdfInputRef.current?.click()}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 transition cursor-pointer disabled:opacity-50"
-                      >
-                        <Upload className="w-3.5 h-3.5" />
-                        {parsingSalaryPdf ? 'Parsing Salary PDF…' : 'Upload Salary PDF'}
-                      </button>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={salaryHistory.length === 0}
+                          onClick={() =>
+                            setSlipFilter({
+                              ldgno: form.ldgno,
+                              month_year: salaryHistory[salaryHistory.length - 1]?.emth || '',
+                            })
+                          }
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                        >
+                          <Printer className="w-3.5 h-3.5" />
+                          Print Salary Slip
+                        </button>
+                        <button
+                          type="button"
+                          disabled={parsingSalaryPdf}
+                          onClick={() => salaryPdfInputRef.current?.click()}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 transition cursor-pointer disabled:opacity-50"
+                        >
+                          <Upload className="w-3.5 h-3.5" />
+                          {parsingSalaryPdf ? 'Parsing Salary PDF…' : 'Upload Salary PDF'}
+                        </button>
+                      </div>
                     </div>
-                    <PayrollHistoryGrid rows={salaryHistory} loading={loadingDetail} />
+                    <PayrollHistoryGrid
+                      rows={salaryHistory}
+                      loading={loadingDetail}
+                      onPrintSlip={(row) =>
+                        setSlipFilter({
+                          ldgno: row.eldg,
+                          month_year: row.emth,
+                        })
+                      }
+                    />
                   </div>
                 )}
               </div>
             )}
           </form>
         </main>
+      </div>
+          )}
+        </div>
       </div>
 
       {/* EPF Form No. 19 Modal */}
@@ -3243,9 +3582,148 @@ export default function App() {
         open={Boolean(salaryPdfPreview)}
         parsedData={salaryPdfPreview}
         employees={employees}
+        activeCompany={activeCompany}
         importing={importingSalaryPdf}
+        onEmployeeCreated={async (createdEmp) => {
+          await refreshList(searchQuery);
+          if (createdEmp?.ldgno && form.ldgno === createdEmp.ldgno) {
+            await loadEmployee(createdEmp.ldgno, mode);
+          }
+        }}
+        onEmployeeMapped={async (mappedEmp) => {
+          await refreshList(searchQuery);
+          if (mappedEmp?.ldgno && form.ldgno === mappedEmp.ldgno) {
+            await loadEmployee(mappedEmp.ldgno, mode);
+          }
+        }}
         onConfirm={handleConfirmSalaryPdfImport}
-        onClose={() => setSalaryPdfPreview(null)}
+        onClose={() => {
+          setSalaryPdfPreview(null);
+          setReplaceExistingPdf(false);
+        }}
+      />
+
+      {/* Confirm Replace Existing Salary Data Modal */}
+      {pendingPdfReplace && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-[1px] p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Confirm Replace Existing Salary Data"
+        >
+          <div className="w-full max-w-md rounded-xl bg-white border border-slate-200 shadow-2xl overflow-hidden">
+            <div className="px-5 py-3.5 bg-amber-50 border-b border-amber-200 flex items-center justify-between">
+              <h3 className="text-sm font-bold text-amber-900">
+                Existing Salary Data Found ({pendingPdfReplace.parsed.month_label})
+              </h3>
+            </div>
+            <div className="p-5 text-xs text-slate-700 space-y-2.5">
+              <p>
+                Found <strong>{pendingPdfReplace.existingCount}</strong> existing salary record(s) in{' '}
+                <code>empsalarytrn</code> for{' '}
+                <strong>{pendingPdfReplace.parsed.month_label}</strong>.
+              </p>
+              <p>
+                Do you want to remove the old salary data for this month and replace it with the newly uploaded PDF{' '}
+                (<strong>{pendingPdfReplace.parsed.file_name}</strong>)?
+              </p>
+              <p className="text-[11px] text-slate-500">
+                Old records are only deleted if you confirm here and then accept &amp; import in the preview grid.
+              </p>
+            </div>
+            <div className="px-5 py-3 bg-slate-50 border-t border-slate-200 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setPendingPdfReplace(null);
+                  setReplaceExistingPdf(false);
+                }}
+                className="rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const { parsed } = pendingPdfReplace;
+                  setPendingPdfReplace(null);
+                  setReplaceExistingPdf(true);
+                  setSalaryPdfPreview(parsed);
+                }}
+                className="rounded-lg bg-amber-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-amber-700 cursor-pointer"
+              >
+                Confirm Replace
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Company Profile Manager Modal */}
+      <CompanyProfileModal
+        open={companyModalOpen}
+        companies={companies}
+        activeCompany={activeCompany}
+        onChanged={refreshCompanies}
+        onClose={() => setCompanyModalOpen(false)}
+      />
+
+      {/* Form V Salary / Wage - Slip Print Preview */}
+      <SalarySlipPrintView
+        open={Boolean(slipFilter)}
+        initialMonth={slipFilter?.month_year || ''}
+        ldgno={slipFilter?.ldgno ?? null}
+        uniqid={slipFilter?.uniqid || ''}
+        activeCompany={activeCompany}
+        companies={companies}
+        onClose={() => setSlipFilter(null)}
+      />
+
+      {/* Statutory Reports (PF / ESIC / P.T.) Modal */}
+      <StatutoryReportModal
+        open={statutoryModalOpen}
+        activeCompany={activeCompany}
+        companies={companies}
+        onClose={() => setStatutoryModalOpen(false)}
+      />
+
+      {/* Two-Step Raw Salary Sheet Importer & Editable Preview Grid */}
+      <SalarySheetImportModal
+        open={sheetImportOpen}
+        activeCompany={activeCompany}
+        employees={employees}
+        initialPreview={sheetInitialPreview}
+        onEmployeeCreated={async () => {
+          await refreshList(searchQuery);
+        }}
+        onEmployeeMapped={async () => {
+          await refreshList(searchQuery);
+        }}
+        onCommitted={async (res) => {
+          setSalaryRefreshKey((k) => k + 1);
+          if (form.ldgno) {
+            await loadEmployee(form.ldgno, mode);
+          }
+          showSuccess(
+            `Saved ${res.month_year}: ${res.inserted_count} inserted, ${res.updated_count} updated, ${res.skipped_count} skipped.`
+          );
+        }}
+        onOpenWageRegister={(meta, previewRows) =>
+          setWageRegisterState({ previewOverride: { meta, rows: previewRows } })
+        }
+        onClose={() => {
+          setSheetImportOpen(false);
+          setSheetInitialPreview(null);
+        }}
+      />
+
+      {/* Form-1 / Form-13 Wage Register Print View */}
+      <WageRegisterPrintView
+        open={Boolean(wageRegisterState)}
+        activeCompany={activeCompany}
+        companies={companies}
+        previewOverride={wageRegisterState?.previewOverride || null}
+        onClose={() => setWageRegisterState(null)}
       />
     </div>
   );
