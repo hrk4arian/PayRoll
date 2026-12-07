@@ -13,6 +13,7 @@ import {
   History,
   IndianRupee,
   Keyboard,
+  KeyRound,
   Landmark,
   LayoutDashboard,
   Lock,
@@ -30,6 +31,7 @@ import {
   Trash2,
   Upload,
   User,
+  UserCog,
   Users,
   Wrench,
   X,
@@ -45,6 +47,7 @@ import {
   fetchEmployeeDetail,
   fetchEmployeeMeta,
   fetchEmployees,
+  fetchItems,
   fetchNextEmployeeCode,
   fetchPfBank,
   getEmployeeAttachmentUrl,
@@ -56,13 +59,23 @@ import {
   updatePfBank,
   uploadEmployeeAttachment,
   uploadEmployeePhoto,
+  clearAuthToken,
+  fetchCurrentUser,
+  getAuthToken,
 } from './api/payrollApi';
 import AttachmentPreviewModal from './components/AttachmentPreviewModal';
+import ChangeCredentialsModal from './components/ChangeCredentialsModal';
 import CompanyProfileModal from './components/CompanyProfileModal';
 import DailyAttendanceView from './components/DailyAttendanceView';
 import DateMaskInput, { isoToDisplayDate } from './components/DateMaskInput';
 import EpfForm19Modal from './components/EpfForm19Modal';
 import GujaratiKeyboardPopover from './components/GujaratiKeyboardPopover';
+import LoginView from './components/LoginView';
+import UserManagementModal from './components/UserManagementModal';
+import {
+  KEYBOARD_HIGHLIGHT_ROW_CLASS,
+  useKeyboardListNavigation,
+} from './hooks/useKeyboardListNavigation';
 import ItemJobRateView from './components/ItemJobRateView';
 import PayrollHistoryGrid from './components/PayrollHistoryGrid';
 import SalaryDetailsView from './components/SalaryDetailsView';
@@ -207,6 +220,9 @@ function createEmptyForm(stdLoan = 300, uniqid = '') {
     unit: 'ALL',
     resigndt: null,
     notes: '',
+    overtime_enabled: false,
+    contract_enabled: false,
+    allowed_job_rate_ids: [],
   };
 }
 
@@ -268,6 +284,9 @@ function employeeToForm(emp) {
     unit: emp.unit || 'ALL',
     resigndt: emp.resigndt || null,
     notes: emp.notes || '',
+    overtime_enabled: Boolean(emp.overtime_enabled),
+    contract_enabled: Boolean(emp.contract_enabled),
+    allowed_job_rate_ids: Array.isArray(emp.allowed_job_rate_ids) ? emp.allowed_job_rate_ids : [],
   };
 }
 
@@ -291,6 +310,7 @@ export default function App() {
   });
 
   const [employees, setEmployees] = useState([]);
+  const [itemsCatalog, setItemsCatalog] = useState([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [loadingList, setLoadingList] = useState(false);
 
@@ -350,9 +370,117 @@ export default function App() {
   const [slipFilter, setSlipFilter] = useState(null); // null | { ldgno, uniqid, month_year }
   const [statutoryModalOpen, setStatutoryModalOpen] = useState(false);
 
-  // Dashboard sidebar & section navigation
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  // Authentication & RBAC state
+  const [authChecking, setAuthChecking] = useState(() => Boolean(getAuthToken()));
+  const [currentUser, setCurrentUser] = useState(null);
+  const [changeCredsOpen, setChangeCredsOpen] = useState(false);
+  const [userMgmtOpen, setUserMgmtOpen] = useState(false);
+
+  const isAdmin = Boolean(currentUser?.is_admin);
+  const canModify = Boolean(isAdmin || currentUser?.can_modify);
+  const canDelete = Boolean(isAdmin || currentUser?.can_delete);
+  const canViewSalary = Boolean(isAdmin || currentUser?.can_view_salary);
+  const canViewRates = Boolean(isAdmin || currentUser?.can_view_rates);
+
+  const allowedModules = useMemo(
+    () =>
+      new Set(
+        isAdmin
+          ? [
+              'employee_details',
+              'salary_details',
+              'daily_attendance',
+              'item_job_rates',
+              'monthly_slips',
+              'statutory_reports',
+              'wage_register',
+            ]
+          : currentUser?.allowed_modules || []
+      ),
+    [isAdmin, currentUser]
+  );
+
+  const hasModule = useCallback(
+    (mod) => isAdmin || allowedModules.has(mod),
+    [isAdmin, allowedModules]
+  );
+
+  useEffect(() => {
+    const token = getAuthToken();
+    if (!token) {
+      setAuthChecking(false);
+      return;
+    }
+    let cancelled = false;
+    fetchCurrentUser()
+      .then((user) => {
+        if (!cancelled) setCurrentUser(user);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          clearAuthToken();
+          setCurrentUser(null);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setAuthChecking(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    const onUnauthorized = () => {
+      setCurrentUser(null);
+      setAuthChecking(false);
+    };
+    window.addEventListener('payroll-unauthorized', onUnauthorized);
+    return () => window.removeEventListener('payroll-unauthorized', onUnauthorized);
+  }, []);
+
+  // Dashboard sidebar & section navigation (collapsed by default on mobile < 768px)
+  const [sidebarOpen, setSidebarOpen] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 768 : true
+  );
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(max-width: 767px)');
+    const onChange = (e) => {
+      if (e.matches) setSidebarOpen(false);
+    };
+    if (mq.matches) setSidebarOpen(false);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
   const [activeSection, setActiveSection] = useState('employees'); // 'employees' | 'salary' | 'attendance' | 'items'
+  useEffect(() => {
+    if (!currentUser) return;
+    const sectionModuleMap = {
+      employees: 'employee_details',
+      salary: 'salary_details',
+      attendance: 'daily_attendance',
+      items: 'item_job_rates',
+    };
+    const needed = sectionModuleMap[activeSection];
+    if (needed && !hasModule(needed)) {
+      const fallbackOrder = [
+        ['employees', 'employee_details'],
+        ['salary', 'salary_details'],
+        ['attendance', 'daily_attendance'],
+        ['items', 'item_job_rates'],
+      ];
+      const next = fallbackOrder.find(([, mod]) => hasModule(mod));
+      if (next) setActiveSection(next[0]);
+    }
+  }, [currentUser, activeSection, hasModule]);
+
+  useEffect(() => {
+    if (!currentUser || !hasModule('employee_details')) return;
+    if (activeSection === 'employees') {
+      fetchItems().then(setItemsCatalog).catch(() => {});
+    }
+  }, [activeSection, currentUser, hasModule]);
   const [salaryRefreshKey, setSalaryRefreshKey] = useState(0);
   const [sheetImportOpen, setSheetImportOpen] = useState(false);
   const [sheetInitialPreview, setSheetInitialPreview] = useState(null);
@@ -536,6 +664,7 @@ export default function App() {
 
   // Initial load
   useEffect(() => {
+    if (!currentUser) return;
     let cancelled = false;
     (async () => {
       try {
@@ -565,15 +694,16 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [loadEmployee]);
+  }, [loadEmployee, currentUser]);
 
   // Debounced search on left rail
   useEffect(() => {
+    if (!currentUser) return;
     const timer = setTimeout(() => {
       refreshList(searchQuery);
     }, 180);
     return () => clearTimeout(timer);
-  }, [searchQuery, refreshList]);
+  }, [searchQuery, refreshList, currentUser]);
 
   const runWithDirtyGuard = useCallback(
     (label, actionFn) => {
@@ -730,50 +860,34 @@ export default function App() {
     });
   }, [isFormLocked]);
 
-  const handleQuitClick = () => {
+  const handleCancelForm = async () => {
     setConfirmDeleteOpen(false);
+    setPendingAction(null);
+    setBanner(null);
     if (mode === 'add') {
-      runWithDirtyGuard('discard this new employee entry', async () => {
-        setPendingAction(null);
-        setBanner(null);
-        if (employees.length > 0) {
-          await loadEmployee(employees[0].ldgno, 'view');
-        } else {
-          const empty = createEmptyForm(meta.setup?.stdloanded ?? 300, '');
-          setShowGujaratiName(false);
-          setMode('view');
-          setForm(empty);
-          setInitialSnapshot(JSON.stringify(empty));
-          setClLoan(0);
-          setSalaryHistory([]);
-        }
-      });
+      if (employees.length > 0) {
+        await loadEmployee(employees[0].ldgno, 'view');
+      } else {
+        const empty = createEmptyForm(meta.setup?.stdloanded ?? 300, '');
+        resetPhotoState();
+        setHasServerPhoto(false);
+        setShowGujaratiName(false);
+        setMode('view');
+        setForm(empty);
+        setInitialSnapshot(JSON.stringify(empty));
+        setClLoan(0);
+        setSalaryHistory([]);
+      }
       return;
     }
 
     if (mode === 'edit') {
-      runWithDirtyGuard('discard your unsaved edits', async () => {
-        setPendingAction(null);
-        setBanner(null);
-        if (form.ldgno) {
-          await loadEmployee(form.ldgno, 'view');
-        } else {
-          setMode('view');
-        }
-      });
-      return;
+      if (form.ldgno) {
+        await loadEmployee(form.ldgno, 'view');
+      } else {
+        setMode('view');
+      }
     }
-
-    // In view mode: clear current selection
-    const empty = createEmptyForm(meta.setup?.stdloanded ?? 300, '');
-    resetPhotoState();
-    setHasServerPhoto(false);
-    setShowGujaratiName(false);
-    setForm(empty);
-    setInitialSnapshot(JSON.stringify(empty));
-    setClLoan(0);
-    setSalaryHistory([]);
-    setBanner(null);
   };
 
   const handleSelectEmployee = (ldgno) => {
@@ -1012,6 +1126,9 @@ export default function App() {
       unit: form.unit || 'ALL',
       resigndt: form.resigndt,
       notes: form.notes,
+      overtime_enabled: Boolean(form.overtime_enabled),
+      contract_enabled: Boolean(form.contract_enabled),
+      allowed_job_rate_ids: Array.isArray(form.allowed_job_rate_ids) ? form.allowed_job_rate_ids : [],
     };
 
     setSaving(true);
@@ -1354,9 +1471,48 @@ export default function App() {
     }
   };
 
+  const empListNav = useKeyboardListNavigation({
+    itemsCount: employees.length,
+    onIndexChange: (idx) => {
+      const target = employees[idx];
+      if (target && target.ldgno !== form.ldgno) {
+        handleSelectEmployee(target.ldgno);
+      }
+    },
+  });
+
+  const handleLogout = useCallback(() => {
+    clearAuthToken();
+    setCurrentUser(null);
+    setEmployees([]);
+    setSalaryHistory([]);
+    setBanner(null);
+  }, []);
+
   const isDailyWages = form.salarytype === 'DAILY WAGES';
   const isCashMode = form.paymode !== 'BANK';
   const hasSelected = Boolean(form.ldgno);
+
+  if (authChecking) {
+    return (
+      <div className="min-h-screen bg-slate-100 flex items-center justify-center p-4">
+        <div className="rounded-xl bg-white border border-slate-200 px-6 py-4 text-sm text-slate-600 shadow-xs">
+          Checking session...
+        </div>
+      </div>
+    );
+  }
+
+  if (!currentUser) {
+    return (
+      <LoginView
+        onLoginSuccess={(user) => {
+          setCurrentUser(user);
+          setAuthChecking(false);
+        }}
+      />
+    );
+  }
 
   return (
     <div className="min-h-screen bg-slate-100 text-slate-900 flex flex-col">
@@ -1404,6 +1560,7 @@ export default function App() {
             <select
               id="active-company-select"
               aria-label="Active Company"
+              disabled={!canModify}
               value={activeCompany?.id || ''}
               onChange={async (e) => {
                 const nextId = Number(e.target.value);
@@ -1432,27 +1589,57 @@ export default function App() {
           </div>
         </div>
 
-        {/* Right: Gear Icon (Company Profile Settings), Standard Workdays, Quit */}
-        <div className="flex items-center justify-end gap-2 text-xs text-slate-500">
+        {/* Right: Standard Workdays, Company Profile, User Rights, Credentials & Logout */}
+        <div className="flex items-center justify-end gap-2 text-xs text-slate-500 flex-wrap">
           <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-100 px-3 py-1 font-medium text-slate-700 border border-slate-200 whitespace-nowrap">
             Standard Workdays: <strong className="text-slate-900">{workdays}</strong>
           </span>
+          {canModify && (
+            <button
+              type="button"
+              onClick={() => setCompanyModalOpen(true)}
+              aria-label="Company Profile Settings"
+              title="Company Profile Settings"
+              className="p-2 rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 hover:text-indigo-700 transition cursor-pointer"
+            >
+              <Settings className="w-4 h-4" />
+            </button>
+          )}
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-indigo-50 px-2.5 py-1 font-medium text-indigo-800 border border-indigo-200 whitespace-nowrap">
+            <User className="w-3.5 h-3.5" />
+            <span>{currentUser.username}</span>
+            <span className="rounded bg-indigo-600 px-1.5 py-0.5 text-[10px] font-bold text-white uppercase">
+              {isAdmin ? 'Admin' : 'User'}
+            </span>
+          </span>
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => setUserMgmtOpen(true)}
+              title="Manage Users & Rights"
+              className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1.5 font-semibold text-indigo-700 hover:bg-indigo-100 transition cursor-pointer"
+            >
+              <UserCog className="w-3.5 h-3.5" />
+              User Rights
+            </button>
+          )}
           <button
             type="button"
-            onClick={() => setCompanyModalOpen(true)}
-            aria-label="Company Profile Settings"
-            title="Company Profile Settings"
-            className="p-2 rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 hover:text-indigo-700 transition cursor-pointer"
+            onClick={() => setChangeCredsOpen(true)}
+            title="Change Username / Password"
+            className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-semibold text-slate-700 hover:bg-slate-50 transition cursor-pointer"
           >
-            <Settings className="w-4 h-4" />
+            <KeyRound className="w-3.5 h-3.5" />
+            Credentials
           </button>
           <button
             type="button"
-            onClick={handleQuitClick}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition cursor-pointer"
+            onClick={handleLogout}
+            title="Sign Out"
+            className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 font-semibold text-rose-700 hover:bg-rose-100 transition cursor-pointer"
           >
             <LogOut className="w-3.5 h-3.5" />
-            Quit
+            Logout
           </button>
         </div>
       </header>
@@ -1462,6 +1649,11 @@ export default function App() {
         {sidebarOpen && (
           <nav
             aria-label="Payroll Dashboard Navigation"
+            onClick={(e) => {
+              if (e.target.closest('button') && typeof window !== 'undefined' && window.innerWidth < 768) {
+                setSidebarOpen(false);
+              }
+            }}
             className="w-60 shrink-0 bg-white border-r border-slate-200 p-3 space-y-4 print:hidden"
           >
             <div>
@@ -1470,100 +1662,119 @@ export default function App() {
                 Dashboard
               </div>
               <div className="mt-1 space-y-1">
-                <button
-                  type="button"
-                  onClick={() => setActiveSection('employees')}
-                  className={`w-full flex items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-semibold transition cursor-pointer ${
-                    activeSection === 'employees'
-                      ? 'bg-indigo-50 text-indigo-700 border border-indigo-200/80'
-                      : 'text-slate-700 hover:bg-slate-100'
-                  }`}
-                >
-                  <Users className="w-4 h-4 shrink-0" />
-                  Employee Details
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveSection('salary')}
-                  className={`w-full flex items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-semibold transition cursor-pointer ${
-                    activeSection === 'salary'
-                      ? 'bg-indigo-50 text-indigo-700 border border-indigo-200/80'
-                      : 'text-slate-700 hover:bg-slate-100'
-                  }`}
-                >
-                  <FileSpreadsheet className="w-4 h-4 shrink-0" />
-                  Salary Details
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveSection('attendance')}
-                  className={`w-full flex items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-semibold transition cursor-pointer ${
-                    activeSection === 'attendance'
-                      ? 'bg-indigo-50 text-indigo-700 border border-indigo-200/80'
-                      : 'text-slate-700 hover:bg-slate-100'
-                  }`}
-                >
-                  <Calendar className="w-4 h-4 shrink-0" />
-                  Daily Attendance
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveSection('items')}
-                  className={`w-full flex items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-semibold transition cursor-pointer ${
-                    activeSection === 'items'
-                      ? 'bg-indigo-50 text-indigo-700 border border-indigo-200/80'
-                      : 'text-slate-700 hover:bg-slate-100'
-                  }`}
-                >
-                  <Wrench className="w-4 h-4 shrink-0" />
-                  Item &amp; Job Rates
-                </button>
+                {hasModule('employee_details') && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveSection('employees')}
+                    className={`w-full flex items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-semibold transition cursor-pointer ${
+                      activeSection === 'employees'
+                        ? 'bg-indigo-50 text-indigo-700 border border-indigo-200/80'
+                        : 'text-slate-700 hover:bg-slate-100'
+                    }`}
+                  >
+                    <Users className="w-4 h-4 shrink-0" />
+                    Employee Details
+                  </button>
+                )}
+                {hasModule('salary_details') && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveSection('salary')}
+                    className={`w-full flex items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-semibold transition cursor-pointer ${
+                      activeSection === 'salary'
+                        ? 'bg-indigo-50 text-indigo-700 border border-indigo-200/80'
+                        : 'text-slate-700 hover:bg-slate-100'
+                    }`}
+                  >
+                    <FileSpreadsheet className="w-4 h-4 shrink-0" />
+                    Salary Details
+                  </button>
+                )}
+                {hasModule('daily_attendance') && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveSection('attendance')}
+                    className={`w-full flex items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-semibold transition cursor-pointer ${
+                      activeSection === 'attendance'
+                        ? 'bg-indigo-50 text-indigo-700 border border-indigo-200/80'
+                        : 'text-slate-700 hover:bg-slate-100'
+                    }`}
+                  >
+                    <Calendar className="w-4 h-4 shrink-0" />
+                    Daily Attendance
+                  </button>
+                )}
+                {hasModule('item_job_rates') && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveSection('items')}
+                    className={`w-full flex items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-semibold transition cursor-pointer ${
+                      activeSection === 'items'
+                        ? 'bg-indigo-50 text-indigo-700 border border-indigo-200/80'
+                        : 'text-slate-700 hover:bg-slate-100'
+                    }`}
+                  >
+                    <Wrench className="w-4 h-4 shrink-0" />
+                    Item &amp; Job Rates
+                  </button>
+                )}
               </div>
             </div>
 
-            <div className="pt-2 border-t border-slate-200">
-              <div className="px-2.5 py-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                Reports
+            {(hasModule('monthly_slips') ||
+              hasModule('statutory_reports') ||
+              hasModule('wage_register')) && (
+              <div className="pt-2 border-t border-slate-200">
+                <div className="px-2.5 py-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                  Reports
+                </div>
+                <div className="mt-1 space-y-1">
+                  {hasModule('monthly_slips') && (
+                    <button
+                      type="button"
+                      onClick={() => setSlipFilter({ ldgno: null, month_year: '' })}
+                      className="w-full flex items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 transition cursor-pointer"
+                    >
+                      <Printer className="w-4 h-4 text-indigo-600 shrink-0" />
+                      Monthly Slips
+                    </button>
+                  )}
+                  {hasModule('statutory_reports') && (
+                    <button
+                      type="button"
+                      onClick={() => setStatutoryModalOpen(true)}
+                      className="w-full flex items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 transition cursor-pointer"
+                    >
+                      <FileText className="w-4 h-4 text-emerald-600 shrink-0" />
+                      Statutory Reports
+                    </button>
+                  )}
+                  {hasModule('wage_register') && (
+                    <button
+                      type="button"
+                      onClick={() => setWageRegisterState({ previewOverride: null })}
+                      className="w-full flex items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 transition cursor-pointer"
+                    >
+                      <FileSpreadsheet className="w-4 h-4 text-slate-600 shrink-0" />
+                      Wage Register (Form-1/13)
+                    </button>
+                  )}
+                </div>
               </div>
-              <div className="mt-1 space-y-1">
-                <button
-                  type="button"
-                  onClick={() => setSlipFilter({ ldgno: null, month_year: '' })}
-                  className="w-full flex items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 transition cursor-pointer"
-                >
-                  <Printer className="w-4 h-4 text-indigo-600 shrink-0" />
-                  Monthly Slips
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setStatutoryModalOpen(true)}
-                  className="w-full flex items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 transition cursor-pointer"
-                >
-                  <FileText className="w-4 h-4 text-emerald-600 shrink-0" />
-                  Statutory Reports
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setWageRegisterState({ previewOverride: null })}
-                  className="w-full flex items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 transition cursor-pointer"
-                >
-                  <FileSpreadsheet className="w-4 h-4 text-slate-600 shrink-0" />
-                  Wage Register (Form-1/13)
-                </button>
-              </div>
-            </div>
+            )}
           </nav>
         )}
 
         <div className="flex-1 min-w-0">
           {activeSection === 'items' ? (
-            <div className="max-w-[1440px] w-full mx-auto p-4 sm:p-5">
-              <ItemJobRateView />
+            <div className="w-full max-w-none px-2 sm:px-3 py-3">
+              <ItemJobRateView currentUser={currentUser} />
             </div>
           ) : activeSection === 'attendance' ? (
-            <div className="max-w-[1440px] w-full mx-auto p-4 sm:p-5">
+            <div className="w-full max-w-none px-2 sm:px-3 py-3">
               <DailyAttendanceView
                 activeCompany={activeCompany}
+                currentUser={currentUser}
                 onPushToSalaryPreview={(preview) => {
                   setSheetInitialPreview(preview);
                   setSheetImportOpen(true);
@@ -1571,7 +1782,7 @@ export default function App() {
               />
             </div>
           ) : activeSection === 'salary' ? (
-            <div className="max-w-[1440px] w-full mx-auto p-4 sm:p-5 space-y-4">
+            <div className="w-full max-w-none px-2 sm:px-3 py-3 space-y-4">
               {banner && (
                 <div
                   role="status"
@@ -1623,7 +1834,7 @@ export default function App() {
             </div>
           ) : (
             /* Split-Pane Employee Details Workspace */
-            <div className="max-w-[1440px] w-full mx-auto p-4 sm:p-5 grid grid-cols-1 lg:grid-cols-[320px_1fr] xl:grid-cols-[350px_1fr] gap-5 items-start">
+            <div className="w-full max-w-none px-2 sm:px-3 py-3 grid grid-cols-1 lg:grid-cols-[320px_1fr] xl:grid-cols-[350px_1fr] gap-4 items-start">
         {/* LEFT RAIL: Searchable Employee Directory */}
         <aside className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden flex flex-col lg:sticky lg:top-4 lg:max-h-[calc(100vh-110px)]">
           <div className="p-3.5 border-b border-slate-200 space-y-2.5">
@@ -1659,7 +1870,11 @@ export default function App() {
             </div>
           </div>
 
-          <div className="flex-1 overflow-y-auto modern-scroll divide-y divide-slate-100 max-h-[360px] lg:max-h-none">
+          <div
+            tabIndex={0}
+            onKeyDown={empListNav.handleContainerKeyDown}
+            className="flex-1 overflow-y-auto modern-scroll divide-y divide-slate-100 max-h-[360px] lg:max-h-none focus:outline-none"
+          >
             {loadingList && employees.length === 0 ? (
               <div className="p-6 text-center text-xs text-slate-500">Loading employees...</div>
             ) : employees.length === 0 ? (
@@ -1670,17 +1885,24 @@ export default function App() {
                 </p>
               </div>
             ) : (
-              employees.map((item) => {
+              employees.map((item, idx) => {
                 const isSelected = form.ldgno === item.ldgno && mode !== 'add';
+                const isKeyActive = empListNav.activeIndex === idx;
                 return (
                   <button
                     key={item.ldgno}
+                    ref={empListNav.registerRowRef(idx)}
                     type="button"
-                    onClick={() => handleSelectEmployee(item.ldgno)}
+                    onClick={() => {
+                      empListNav.setActiveIndex(idx);
+                      handleSelectEmployee(item.ldgno);
+                    }}
                     className={`w-full text-left px-3.5 py-3 transition cursor-pointer flex items-start justify-between gap-2.5 ${
                       isSelected
                         ? 'bg-indigo-50/90 border-l-4 border-l-indigo-600'
-                        : 'hover:bg-slate-50 border-l-4 border-l-transparent'
+                        : isKeyActive
+                          ? `${KEYBOARD_HIGHLIGHT_ROW_CLASS} border-l-4 border-l-blue-500`
+                          : 'hover:bg-slate-50 border-l-4 border-l-transparent'
                     }`}
                   >
                     <div className="flex items-start gap-2.5 min-w-0">
@@ -1728,7 +1950,7 @@ export default function App() {
                     </div>
                     <div className="text-right shrink-0">
                       <p className="text-xs font-semibold text-slate-900 tabular-nums">
-                        ₹{fmtCurrency(item.total_salary)}
+                        {canViewSalary ? `₹${fmtCurrency(item.total_salary)}` : '—'}
                       </p>
                       <p className="text-[11px] text-slate-400 uppercase">{item.salarytype}</p>
                     </div>
@@ -1779,62 +2001,94 @@ export default function App() {
                 </h2>
               </div>
 
-              {/* Revamped Add / Save / Edit / Delete / Quit Controls */}
+              {/* Employee Record Action Bar */}
               <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={handleAddClick}
-                  disabled={saving || mode === 'add'}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white shadow-xs hover:bg-emerald-700 disabled:bg-slate-200 disabled:text-slate-400 disabled:shadow-none transition cursor-pointer disabled:cursor-not-allowed"
-                >
-                  <Plus className="w-4 h-4" />
-                  Add
-                </button>
+                {mode === 'view' ? (
+                  <>
+                    {canModify && (
+                      <button
+                        type="button"
+                        onClick={handleAddClick}
+                        disabled={saving}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white shadow-xs hover:bg-emerald-700 disabled:bg-slate-200 disabled:text-slate-400 disabled:shadow-none transition cursor-pointer disabled:cursor-not-allowed"
+                      >
+                        <Plus className="w-4 h-4" />
+                        Add
+                      </button>
+                    )}
 
-                <button
-                  type="button"
-                  onClick={handleEditClick}
-                  disabled={saving || mode !== 'view' || !hasSelected}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white shadow-xs hover:bg-indigo-700 disabled:bg-slate-200 disabled:text-slate-400 disabled:shadow-none transition cursor-pointer disabled:cursor-not-allowed"
-                >
-                  <Pencil className="w-3.5 h-3.5" />
-                  Edit
-                </button>
+                    {canModify && (
+                      <button
+                        type="button"
+                        onClick={handleEditClick}
+                        disabled={saving || !hasSelected}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white shadow-xs hover:bg-indigo-700 disabled:bg-slate-200 disabled:text-slate-400 disabled:shadow-none transition cursor-pointer disabled:cursor-not-allowed"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                        Edit
+                      </button>
+                    )}
 
-                {(mode === 'add' || mode === 'edit') && (
-                  <button
-                    type="button"
-                    onClick={handleSave}
-                    disabled={saving}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white shadow-xs hover:bg-slate-800 disabled:opacity-50 transition cursor-pointer"
-                  >
-                    <Save className="w-3.5 h-3.5" />
-                    {saving ? 'Saving...' : mode === 'add' ? 'Save Employee' : 'Update Employee'}
-                  </button>
+                    {canDelete && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPendingAction(null);
+                          setConfirmDeleteOpen((prev) => !prev);
+                        }}
+                        disabled={saving || !hasSelected}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:border-slate-200 disabled:bg-slate-100 disabled:text-slate-400 transition cursor-pointer disabled:cursor-not-allowed"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        Delete
+                      </button>
+                    )}
+                  </>
+                ) : mode === 'edit' ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={handleSave}
+                      disabled={saving}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white shadow-xs hover:bg-emerald-700 disabled:opacity-50 transition cursor-pointer"
+                    >
+                      <Save className="w-3.5 h-3.5" />
+                      {saving ? 'Updating...' : 'Update'}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleCancelForm}
+                      disabled={saving}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 transition cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                      Cancel Edit
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={handleSave}
+                      disabled={saving}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white shadow-xs hover:bg-emerald-700 disabled:opacity-50 transition cursor-pointer"
+                    >
+                      <Save className="w-3.5 h-3.5" />
+                      {saving ? 'Saving...' : 'Save'}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleCancelForm}
+                      disabled={saving}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 transition cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                      Cancel
+                    </button>
+                  </>
                 )}
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPendingAction(null);
-                    setConfirmDeleteOpen((prev) => !prev);
-                  }}
-                  disabled={saving || mode === 'add' || !hasSelected}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:border-slate-200 disabled:bg-slate-100 disabled:text-slate-400 transition cursor-pointer disabled:cursor-not-allowed"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                  Delete
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleQuitClick}
-                  disabled={saving || (mode === 'view' && !hasSelected)}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:border-slate-200 disabled:bg-slate-100 disabled:text-slate-400 transition cursor-pointer disabled:cursor-not-allowed"
-                >
-                  <LogOut className="w-3.5 h-3.5" />
-                  Quit
-                </button>
               </div>
             </div>
 
@@ -2597,7 +2851,16 @@ export default function App() {
                 )}
 
                 {/* TAB 2: SALARY & 26-DAY RATES */}
-                {activeTab === 'salary' && (
+                {activeTab === 'salary' && !canViewSalary && !canViewRates && (
+                  <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-800 flex items-center gap-2">
+                    <Lock className="w-4 h-4 shrink-0" />
+                    <span>
+                      Salary and rate fields are hidden for your account (<code>can_view_salary</code> /{' '}
+                      <code>can_view_rates</code> disabled).
+                    </span>
+                  </div>
+                )}
+                {activeTab === 'salary' && (canViewSalary || canViewRates) && (
                   <div className="space-y-6">
                     <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4">
                       <div>
@@ -2911,7 +3174,7 @@ export default function App() {
                         />
                       </div>
 
-                      <div className="flex items-end pb-2">
+                      <div className="flex items-end pb-2 sm:col-span-2 md:col-span-3 flex-wrap gap-5">
                         <label className="inline-flex items-center gap-2 text-sm font-medium text-slate-700 cursor-pointer">
                           <input
                             id="field-ot"
@@ -2925,7 +3188,112 @@ export default function App() {
                           />
                           Overtime Applicable
                         </label>
+                        <label className="inline-flex items-center gap-2 text-sm font-medium text-slate-700 cursor-pointer">
+                          <input
+                            id="field-overtime-enabled"
+                            type="checkbox"
+                            disabled={isFormLocked}
+                            checked={Boolean(form.overtime_enabled)}
+                            onChange={(e) =>
+                              setForm((prev) => ({
+                                ...prev,
+                                overtime_enabled: e.target.checked,
+                                ot: e.target.checked ? true : prev.ot,
+                              }))
+                            }
+                            className="w-4 h-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                          />
+                          Enable Overtime
+                        </label>
+                        <label className="inline-flex items-center gap-2 text-sm font-medium text-slate-700 cursor-pointer">
+                          <input
+                            id="field-contract-enabled"
+                            type="checkbox"
+                            disabled={isFormLocked}
+                            checked={Boolean(form.contract_enabled)}
+                            onChange={(e) =>
+                              setForm((prev) => ({
+                                ...prev,
+                                contract_enabled: e.target.checked,
+                              }))
+                            }
+                            className="w-4 h-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                          />
+                          Enable Contract
+                        </label>
                       </div>
+
+                      {form.contract_enabled && (
+                        <div className="sm:col-span-2 md:col-span-4 rounded-lg border border-indigo-200 bg-indigo-50/40 p-3.5 space-y-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="text-xs font-semibold text-indigo-950">
+                              Allowed Items &amp; Job Rates ({(form.allowed_job_rate_ids || []).length} selected)
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => fetchItems().then(setItemsCatalog).catch(() => {})}
+                              className="text-[11px] font-medium text-indigo-700 hover:underline cursor-pointer"
+                            >
+                              Refresh Rates
+                            </button>
+                          </div>
+                          {itemsCatalog.length === 0 ? (
+                            <div className="text-xs text-slate-500">
+                              No items/job rates defined yet. Create them in Item &amp; Job Rates.
+                            </div>
+                          ) : (
+                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 max-h-48 overflow-y-auto pr-1">
+                              {itemsCatalog.flatMap((it) =>
+                                (it.operations || []).map((op) => {
+                                  const checked = (form.allowed_job_rate_ids || []).includes(op.id);
+                                  return (
+                                    <label
+                                      key={op.id}
+                                      className={`flex items-start gap-2 rounded-md border px-2.5 py-1.5 text-xs cursor-pointer ${
+                                        checked
+                                          ? 'border-indigo-400 bg-white text-slate-900'
+                                          : 'border-slate-200 bg-white/70 text-slate-700'
+                                      } ${isFormLocked ? 'opacity-60 cursor-not-allowed' : ''}`}
+                                    >
+                                      <input
+                                        type="checkbox"
+                                        disabled={isFormLocked}
+                                        checked={checked}
+                                        onChange={(e) => {
+                                          const isChecked = e.target.checked;
+                                          setForm((prev) => {
+                                            const cur = Array.isArray(prev.allowed_job_rate_ids)
+                                              ? prev.allowed_job_rate_ids
+                                              : [];
+                                            return {
+                                              ...prev,
+                                              allowed_job_rate_ids: isChecked
+                                                ? Array.from(new Set([...cur, op.id]))
+                                                : cur.filter((id) => id !== op.id),
+                                            };
+                                          });
+                                        }}
+                                        className="mt-0.5 w-3.5 h-3.5 rounded border-slate-300 text-indigo-600"
+                                      />
+                                      <span className="leading-tight">
+                                        <span className="font-semibold">{it.item_name}</span> — {op.operation_name}
+                                        {op.short_name ? (
+                                          <span className="ml-1 rounded bg-slate-100 px-1 py-0.5 font-mono text-[10px] text-indigo-700">
+                                            {op.short_name}
+                                          </span>
+                                        ) : null}
+                                        <span className="block text-[11px] text-slate-500">
+                                          Rs. {Number(op.rate_per_piece).toFixed(2)} / pc
+                                        </span>
+                                      </span>
+                                    </label>
+                                  );
+                                })
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      )}
 
                       <div className="sm:col-span-2 md:col-span-4">
                         <label
@@ -3517,7 +3885,7 @@ export default function App() {
                       <div className="flex items-center gap-2">
                         <button
                           type="button"
-                          disabled={salaryHistory.length === 0}
+                          disabled={salaryHistory.length === 0 || !canViewSalary}
                           onClick={() =>
                             setSlipFilter({
                               ldgno: form.ldgno,
@@ -3529,27 +3897,36 @@ export default function App() {
                           <Printer className="w-3.5 h-3.5" />
                           Print Salary Slip
                         </button>
-                        <button
-                          type="button"
-                          disabled={parsingSalaryPdf}
-                          onClick={() => salaryPdfInputRef.current?.click()}
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 transition cursor-pointer disabled:opacity-50"
-                        >
-                          <Upload className="w-3.5 h-3.5" />
-                          {parsingSalaryPdf ? 'Parsing Salary PDF…' : 'Upload Salary PDF'}
-                        </button>
+                        {canModify && (
+                          <button
+                            type="button"
+                            disabled={parsingSalaryPdf}
+                            onClick={() => salaryPdfInputRef.current?.click()}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 transition cursor-pointer disabled:opacity-50"
+                          >
+                            <Upload className="w-3.5 h-3.5" />
+                            {parsingSalaryPdf ? 'Parsing Salary PDF…' : 'Upload Salary PDF'}
+                          </button>
+                        )}
                       </div>
                     </div>
-                    <PayrollHistoryGrid
-                      rows={salaryHistory}
-                      loading={loadingDetail}
-                      onPrintSlip={(row) =>
-                        setSlipFilter({
-                          ldgno: row.eldg,
-                          month_year: row.emth,
-                        })
-                      }
-                    />
+                    {!canViewSalary ? (
+                      <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-800 flex items-center gap-2">
+                        <Lock className="w-4 h-4 shrink-0" />
+                        <span>Salary history figures are hidden for your account.</span>
+                      </div>
+                    ) : (
+                      <PayrollHistoryGrid
+                        rows={salaryHistory}
+                        loading={loadingDetail}
+                        onPrintSlip={(row) =>
+                          setSlipFilter({
+                            ldgno: row.eldg,
+                            month_year: row.emth,
+                          })
+                        }
+                      />
+                    )}
                   </div>
                 )}
               </div>
@@ -3724,6 +4101,24 @@ export default function App() {
         companies={companies}
         previewOverride={wageRegisterState?.previewOverride || null}
         onClose={() => setWageRegisterState(null)}
+      />
+
+      {/* Change Credentials Modal */}
+      <ChangeCredentialsModal
+        open={changeCredsOpen}
+        currentUser={currentUser}
+        onSuccess={(updatedUser) => {
+          setCurrentUser(updatedUser);
+          showSuccess('Credentials updated successfully.');
+        }}
+        onClose={() => setChangeCredsOpen(false)}
+      />
+
+      {/* Admin User Management & Rights Modal */}
+      <UserManagementModal
+        open={userMgmtOpen}
+        currentUser={currentUser}
+        onClose={() => setUserMgmtOpen(false)}
       />
     </div>
   );

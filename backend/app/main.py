@@ -1,3 +1,4 @@
+import json
 import logging
 from contextlib import asynccontextmanager
 
@@ -8,9 +9,10 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.auth import RATE_REDACT_KEYS, SALARY_REDACT_KEYS, redact_payload
 from app.config import settings
 from app.database import AsyncSessionLocal, engine, get_db
-from app.routers import employees
+from app.routers import auth, employees
 from app.schemas import HealthResponse
 from app.services import employee_service
 from app.services.employee_service import AppServiceError
@@ -82,10 +84,44 @@ async def sqlalchemy_error_handler(_request: Request, exc: SQLAlchemyError) -> J
     )
 
 
+@app.middleware("http")
+async def rbac_redaction_middleware(request: Request, call_next):
+    response = await call_next(request)
+    user = getattr(request.state, "payroll_user", None)
+    if (
+        user is not None
+        and not user.is_admin
+        and (not user.can_view_salary or not user.can_view_rates)
+        and not request.url.path.startswith("/api/payroll/auth")
+        and not request.url.path.startswith("/api/payroll/users")
+        and response.headers.get("content-type", "").startswith("application/json")
+    ):
+        body_bytes = b""
+        async for chunk in response.body_iterator:
+            body_bytes += chunk
+        try:
+            data = json.loads(body_bytes.decode("utf-8"))
+            keys: set[str] = set()
+            if not user.can_view_salary:
+                keys |= SALARY_REDACT_KEYS
+            if not user.can_view_rates:
+                keys |= RATE_REDACT_KEYS
+            redacted = redact_payload(data, keys)
+            headers = dict(response.headers)
+            headers.pop("content-length", None)
+            return JSONResponse(status_code=response.status_code, content=redacted, headers=headers)
+        except Exception:
+            headers = dict(response.headers)
+            headers.pop("content-length", None)
+            return JSONResponse(status_code=response.status_code, content=json.loads(body_bytes.decode("utf-8")), headers=headers)
+    return response
+
+
 @app.get("/health", response_model=HealthResponse)
 async def root_health(db: AsyncSession = Depends(get_db)) -> HealthResponse:
     ok = await employee_service.check_health(db)
     return HealthResponse(status="ok" if ok else "degraded", database="accounts_db")
 
 
+app.include_router(auth.router, prefix="/api/payroll", tags=["auth"])
 app.include_router(employees.router, prefix="/api/payroll", tags=["employees"])

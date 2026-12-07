@@ -6,13 +6,17 @@ from fastapi import APIRouter, Depends, File, Form, Query, Response, UploadFile,
 from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.auth import enforce_payroll_rbac
 from app.database import get_db
 from app.schemas import (
     AttachmentDeleteResponse,
     AttachmentItem,
+    AttendanceInitMonthRequest,
+    AttendanceInitMonthResponse,
     AttendanceMatrixResponse,
     AttendanceMatrixSaveRequest,
     AttendanceMatrixSaveResponse,
+    AttendanceSavedMonthsResponse,
     BulkQuickAddPdfEmployeesRequest,
     BulkQuickAddPdfEmployeesResponse,
     CompanyProfileItem,
@@ -22,6 +26,8 @@ from app.schemas import (
     DailyAttendanceEntrySaveRequest,
     DeleteResponse,
     EmployeeDetailResponse,
+    EmployeeJobRatesAssignRequest,
+    EmployeeJobRatesAssignResponse,
     EmployeeListItem,
     EmployeeMetaResponse,
     HealthResponse,
@@ -37,6 +43,9 @@ from app.schemas import (
     PfBankResponse,
     PfBankUpdateRequest,
     PhotoStatusResponse,
+    PieceWorkMonthlyGridResponse,
+    PieceWorkMonthlyGridSaveRequest,
+    PieceWorkMonthlyGridSaveResponse,
     PushAttendanceToSalaryRequest,
     QuickAddPdfEmployeeRequest,
     SalaryImportExistingResponse,
@@ -52,7 +61,7 @@ from app.schemas import (
 )
 from app.services import employee_service
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(enforce_payroll_rbac)])
 logger = logging.getLogger(__name__)
 
 
@@ -462,8 +471,11 @@ async def commit_salary_sheet_endpoint(
 # ---------------------------------------------------------------------------
 
 @router.get("/items", response_model=list[ItemMasterItem])
-async def list_items_endpoint(db: AsyncSession = Depends(get_db)) -> list[ItemMasterItem]:
-    return await employee_service.list_items(db)
+async def list_items_endpoint(
+    q: str | None = Query(default=None),
+    db: AsyncSession = Depends(get_db),
+) -> list[ItemMasterItem]:
+    return await employee_service.list_items(db, q=q)
 
 
 @router.post("/items", response_model=ItemMasterItem, status_code=status.HTTP_201_CREATED)
@@ -494,9 +506,10 @@ async def delete_item_endpoint(
 @router.get("/job-rates", response_model=list[JobRateItem])
 async def list_job_rates_endpoint(
     item_id: int | None = Query(default=None),
+    q: str | None = Query(default=None),
     db: AsyncSession = Depends(get_db),
 ) -> list[JobRateItem]:
-    return await employee_service.list_job_rates(db, item_id=item_id)
+    return await employee_service.list_job_rates(db, item_id=item_id, q=q)
 
 
 @router.post("/job-rates", response_model=JobRateItem, status_code=status.HTTP_201_CREATED)
@@ -524,17 +537,50 @@ async def delete_job_rate_endpoint(
     return await employee_service.delete_job_rate(db, job_rate_id)
 
 
+@router.put("/employees/{uniqid}/job-rates", response_model=EmployeeJobRatesAssignResponse)
+async def assign_employee_job_rates_endpoint(
+    uniqid: str,
+    payload: EmployeeJobRatesAssignRequest,
+    db: AsyncSession = Depends(get_db),
+) -> EmployeeJobRatesAssignResponse:
+    return await employee_service.assign_employee_job_rates(db, uniqid, payload)
+
+
 # ---------------------------------------------------------------------------
 # Daily Attendance & Piece-Rate Work Endpoints
 # ---------------------------------------------------------------------------
+
+@router.get("/attendance/saved-months", response_model=AttendanceSavedMonthsResponse)
+async def get_saved_attendance_months_endpoint(
+    company_id: int | None = Query(default=None),
+    db: AsyncSession = Depends(get_db),
+) -> AttendanceSavedMonthsResponse:
+    return await employee_service.get_saved_attendance_months(db, company_id=company_id)
+
+
+@router.post("/attendance/init-month", response_model=AttendanceInitMonthResponse)
+async def init_attendance_month_endpoint(
+    payload: AttendanceInitMonthRequest,
+    db: AsyncSession = Depends(get_db),
+) -> AttendanceInitMonthResponse:
+    return await employee_service.init_attendance_month(db, payload)
+
 
 @router.get("/attendance/matrix", response_model=AttendanceMatrixResponse)
 async def get_attendance_matrix_endpoint(
     month_year: str = Query("Oct-2026"),
     company_id: int | None = Query(default=None),
+    overtime_or_contract: bool = Query(default=False),
+    q: str | None = Query(default=None),
     db: AsyncSession = Depends(get_db),
 ) -> AttendanceMatrixResponse:
-    return await employee_service.get_attendance_matrix(db, month_year=month_year, company_id=company_id)
+    return await employee_service.get_attendance_matrix(
+        db,
+        month_year=month_year,
+        company_id=company_id,
+        overtime_or_contract=overtime_or_contract,
+        q=q,
+    )
 
 
 @router.post("/attendance/matrix", response_model=AttendanceMatrixSaveResponse)
@@ -560,6 +606,27 @@ async def save_daily_attendance_entry_endpoint(
     db: AsyncSession = Depends(get_db),
 ) -> DailyAttendanceEntryResponse:
     return await employee_service.save_daily_attendance_entry(db, payload)
+
+
+@router.get("/piece-work/monthly-grid", response_model=PieceWorkMonthlyGridResponse)
+async def get_piece_work_monthly_grid_endpoint(
+    uniqid: str = Query(...),
+    month_year: str = Query("Dec-2026"),
+    db: AsyncSession = Depends(get_db),
+) -> PieceWorkMonthlyGridResponse:
+    return await employee_service.get_piece_work_monthly_grid(
+        db,
+        uniqid=uniqid,
+        month_year=month_year,
+    )
+
+
+@router.post("/piece-work/monthly-grid", response_model=PieceWorkMonthlyGridSaveResponse)
+async def save_piece_work_monthly_grid_endpoint(
+    payload: PieceWorkMonthlyGridSaveRequest,
+    db: AsyncSession = Depends(get_db),
+) -> PieceWorkMonthlyGridSaveResponse:
+    return await employee_service.save_piece_work_monthly_grid(db, payload)
 
 
 @router.post("/attendance/push-to-salary-preview", response_model=SalarySheetPreviewResponse)

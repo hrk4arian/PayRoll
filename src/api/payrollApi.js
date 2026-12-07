@@ -1,13 +1,37 @@
 const API_BASE = '/api/payroll';
+const AUTH_TOKEN_KEY = 'payroll_auth_token';
+
+export function getAuthToken() {
+  try {
+    return window.localStorage.getItem(AUTH_TOKEN_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+export function setAuthToken(token) {
+  try {
+    if (token) window.localStorage.setItem(AUTH_TOKEN_KEY, token);
+    else window.localStorage.removeItem(AUTH_TOKEN_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function clearAuthToken() {
+  setAuthToken('');
+}
 
 async function requestJson(url, options = {}) {
   const isFormData = options.body instanceof FormData;
+  const token = getAuthToken();
   const res = await fetch(url, {
+    ...options,
     headers: {
       ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...(options.headers || {}),
     },
-    ...options,
   });
 
   const text = await res.text();
@@ -20,6 +44,11 @@ async function requestJson(url, options = {}) {
     }
   }
 
+  if (res.status === 401 && !url.includes('/auth/login')) {
+    clearAuthToken();
+    window.dispatchEvent(new CustomEvent('payroll-unauthorized'));
+  }
+
   if (!res.ok) {
     const err = new Error(data?.error || `Request failed (${res.status})`);
     err.status = res.status;
@@ -28,6 +57,52 @@ async function requestJson(url, options = {}) {
   }
 
   return data;
+}
+
+export async function loginUser({ username, password }) {
+  const res = await requestJson(`${API_BASE}/auth/login`, {
+    method: 'POST',
+    body: JSON.stringify({ username, password }),
+  });
+  if (res?.token) setAuthToken(res.token);
+  return res;
+}
+
+export function fetchCurrentUser() {
+  return requestJson(`${API_BASE}/auth/me`);
+}
+
+export async function changeCredentials({ current_password, new_username, new_password }) {
+  const res = await requestJson(`${API_BASE}/auth/change-credentials`, {
+    method: 'POST',
+    body: JSON.stringify({ current_password, new_username, new_password }),
+  });
+  if (res?.token) setAuthToken(res.token);
+  return res;
+}
+
+export function fetchUsers() {
+  return requestJson(`${API_BASE}/users`);
+}
+
+export function createUser(payload) {
+  return requestJson(`${API_BASE}/users`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateUser(userId, payload) {
+  return requestJson(`${API_BASE}/users/${encodeURIComponent(userId)}`, {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteUser(userId) {
+  return requestJson(`${API_BASE}/users/${encodeURIComponent(userId)}`, {
+    method: 'DELETE',
+  });
 }
 
 export function fetchEmployeeMeta() {
@@ -97,7 +172,12 @@ export function deleteEmployeePhoto(ldgno) {
 
 export function getEmployeePhotoUrl(ldgno, cacheKey) {
   const base = `${API_BASE}/employees/${encodeURIComponent(ldgno)}/photo`;
-  return cacheKey ? `${base}?v=${encodeURIComponent(cacheKey)}` : base;
+  const params = new URLSearchParams();
+  if (cacheKey) params.set('v', String(cacheKey));
+  const token = getAuthToken();
+  if (token) params.set('token', token);
+  const qs = params.toString();
+  return qs ? `${base}?${qs}` : base;
 }
 
 export function fetchEmployeeAttachments(ldgno) {
@@ -133,8 +213,13 @@ export function getEmployeeAttachmentUrl(ldgno, attachmentId, download = false) 
   if (!isValidEmployeeId(ldgno) || !isValidEmployeeId(attachmentId)) {
     return null;
   }
+  const token = getAuthToken();
+  const params = new URLSearchParams();
+  if (download) params.set('download', 'true');
+  if (token) params.set('token', token);
+  const qs = params.toString();
   const base = `${API_BASE}/employees/${encodeURIComponent(Number(ldgno))}/attachments/${encodeURIComponent(Number(attachmentId))}/download`;
-  return download ? `${base}?download=true` : base;
+  return qs ? `${base}?${qs}` : base;
 }
 
 export function checkExistingSalaryImport({ month_year, company_id = null }) {
@@ -261,8 +346,19 @@ export function commitSalarySheet(payload) {
   });
 }
 
-export function fetchItems() {
-  return requestJson(`${API_BASE}/items`);
+export function fetchItems(q = '') {
+  const params = new URLSearchParams();
+  if (q && q.trim()) params.set('q', q.trim());
+  const qs = params.toString();
+  return requestJson(`${API_BASE}/items${qs ? `?${qs}` : ''}`);
+}
+
+export function fetchJobRates({ item_id = null, q = '' } = {}) {
+  const params = new URLSearchParams();
+  if (item_id !== null && item_id !== undefined && item_id !== '') params.set('item_id', String(item_id));
+  if (q && q.trim()) params.set('q', q.trim());
+  const qs = params.toString();
+  return requestJson(`${API_BASE}/job-rates${qs ? `?${qs}` : ''}`);
 }
 
 export function createItem(payload) {
@@ -309,11 +405,47 @@ export function deleteJobRate(jobRateId) {
   });
 }
 
-export function fetchAttendanceMatrix({ month_year = 'Oct-2026', company_id = null } = {}) {
+export function assignEmployeeJobRates(uniqid, payload) {
+  return requestJson(`${API_BASE}/employees/${encodeURIComponent(uniqid)}/job-rates`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function fetchSavedAttendanceMonths(companyId = null) {
+  const params = new URLSearchParams();
+  if (companyId !== null && companyId !== undefined && companyId !== '') {
+    params.set('company_id', String(companyId));
+  }
+  const qs = params.toString();
+  return requestJson(`${API_BASE}/attendance/saved-months${qs ? `?${qs}` : ''}`);
+}
+
+export function initAttendanceMonth(payload) {
+  return requestJson(`${API_BASE}/attendance/init-month`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function fetchAttendanceMatrix({
+  month_year = 'Oct-2026',
+  company_id = null,
+  overtime_or_contract = false,
+  q = '',
+} = {}) {
   const params = new URLSearchParams();
   if (month_year) params.set('month_year', month_year);
   if (company_id !== null && company_id !== undefined && company_id !== '') {
     params.set('company_id', String(company_id));
+  }
+  if (overtime_or_contract) {
+    params.set('overtime_or_contract', 'true');
+  }
+  if (q && q.trim()) {
+    params.set('q', q.trim());
   }
   return requestJson(`${API_BASE}/attendance/matrix?${params.toString()}`);
 }
@@ -333,6 +465,19 @@ export function fetchDailyAttendanceEntry({ uniqid, att_date }) {
 
 export function saveDailyAttendanceEntry(payload) {
   return requestJson(`${API_BASE}/attendance/entry`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function fetchPieceWorkMonthlyGrid({ uniqid, month_year }) {
+  const params = new URLSearchParams({ uniqid, month_year });
+  return requestJson(`${API_BASE}/piece-work/monthly-grid?${params.toString()}`);
+}
+
+export function savePieceWorkMonthlyGrid(payload) {
+  return requestJson(`${API_BASE}/piece-work/monthly-grid`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),

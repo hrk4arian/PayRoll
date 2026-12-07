@@ -1,6 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import { FileSpreadsheet, Loader2, Printer, Search, Upload, User } from 'lucide-react';
 import { fetchSalarySlips } from '../api/payrollApi';
+import {
+  KEYBOARD_HIGHLIGHT_ROW_CLASS,
+  useKeyboardListNavigation,
+} from '../hooks/useKeyboardListNavigation';
 
 function fmt2(v) {
   const n = Number(v);
@@ -81,6 +85,10 @@ export default function SalaryDetailsView({
     }
     return acc;
   }, [filteredSlips]);
+
+  const salaryNav = useKeyboardListNavigation({
+    itemsCount: filteredSlips.length,
+  });
 
   return (
     <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
@@ -173,7 +181,11 @@ export default function SalaryDetailsView({
         </div>
       )}
 
-      <div className="overflow-x-auto modern-scroll">
+      <div
+        tabIndex={0}
+        onKeyDown={salaryNav.handleContainerKeyDown}
+        className="overflow-x-auto overflow-y-auto max-h-[68vh] modern-scroll focus:outline-none"
+      >
         <table className="w-full text-left border-collapse text-xs">
           <thead className="bg-slate-100 border-b border-slate-200 text-slate-700">
             <tr>
@@ -206,8 +218,15 @@ export default function SalaryDetailsView({
                 </td>
               </tr>
             ) : (
-              filteredSlips.map((s) => (
-                <tr key={`${s.ldgno}-${s.month_year}-${s.sr_no}`} className="hover:bg-slate-50/80">
+              filteredSlips.map((s, idx) => (
+                <tr
+                  key={`${s.ldgno}-${s.month_year}-${s.sr_no}`}
+                  ref={salaryNav.registerRowRef(idx)}
+                  onClick={() => salaryNav.focusIndex(idx, false)}
+                  className={`cursor-pointer transition-colors ${
+                    salaryNav.activeIndex === idx ? KEYBOARD_HIGHLIGHT_ROW_CLASS : 'hover:bg-slate-50/80'
+                  }`}
+                >
                   <td className="px-2.5 py-2 font-mono text-slate-500">{s.sr_no}</td>
                   <td className="px-2.5 py-2 font-semibold text-indigo-700 whitespace-nowrap">{s.uniqid}</td>
                   <td className="px-2.5 py-2 font-medium text-slate-900">{s.empname}</td>

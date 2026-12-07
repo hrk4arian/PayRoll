@@ -1,4 +1,5 @@
 import calendar
+import json
 import re
 import time
 from datetime import date
@@ -13,11 +14,14 @@ from app.schemas import (
     AttachmentDeleteResponse,
     AttachmentItem,
     AttendanceDayMeta,
+    AttendanceInitMonthRequest,
+    AttendanceInitMonthResponse,
     AttendanceMatrixCell,
     AttendanceMatrixResponse,
     AttendanceMatrixRow,
     AttendanceMatrixSaveRequest,
     AttendanceMatrixSaveResponse,
+    AttendanceSavedMonthsResponse,
     BulkQuickAddCreatedItem,
     BulkQuickAddPdfEmployeesRequest,
     BulkQuickAddPdfEmployeesResponse,
@@ -29,6 +33,8 @@ from app.schemas import (
     DeleteResponse,
     DepartmentItem,
     EmployeeDetailResponse,
+    EmployeeJobRatesAssignRequest,
+    EmployeeJobRatesAssignResponse,
     EmployeeListItem,
     EmployeeMetaResponse,
     EmployeeRecord,
@@ -49,6 +55,10 @@ from app.schemas import (
     PfStatementRow,
     PfStatementSummary,
     PhotoStatusResponse,
+    PieceWorkMonthlyGridItem,
+    PieceWorkMonthlyGridResponse,
+    PieceWorkMonthlyGridSaveRequest,
+    PieceWorkMonthlyGridSaveResponse,
     PieceWorkRow,
     PtSlabBreakdownItem,
     PtStatementRow,
@@ -72,6 +82,7 @@ from app.schemas import (
     UpsertEmployeeRequest,
     round2,
 )
+from app.auth import ALL_MODULES, hash_password
 from app.services.salary_pdf_parser import MONTH_MAP, parse_salary_register_pdf
 from app.services.salary_sheet_parser import parse_raw_salary_sheet
 
@@ -96,6 +107,18 @@ def _normalize_sex(value: str) -> str:
 
 def _normalize_paymode(value: str) -> str:
     return "BANK" if value.strip().upper() == "BANK" else "CASH"
+
+
+def to_title_case_label(value: str | None) -> str:
+    """Normalize whitespace and capitalize the first letter of each word."""
+    cleaned = re.sub(r"\s+", " ", (value or "").strip())
+    if not cleaned:
+        return ""
+    return re.sub(
+        r"[A-Za-z]+",
+        lambda m: m.group(0)[0].upper() + m.group(0)[1:].lower(),
+        cleaned,
+    )
 
 
 def _normalize_salary_type(value: str) -> str:
@@ -441,6 +464,25 @@ async def ensure_standalone_schema(db: AsyncSession) -> None:
             UNIQUE(uniqid, att_date)
         )
         """,
+        "ALTER TABLE empmaster ADD COLUMN IF NOT EXISTS overtime_enabled BOOLEAN NOT NULL DEFAULT FALSE",
+        "ALTER TABLE empmaster ADD COLUMN IF NOT EXISTS contract_enabled BOOLEAN NOT NULL DEFAULT FALSE",
+        "ALTER TABLE job_rate_master ADD COLUMN IF NOT EXISTS short_name VARCHAR(64) DEFAULT ''",
+        """
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_job_rate_master_short_name_uniq
+            ON job_rate_master (LOWER(TRIM(short_name)))
+            WHERE COALESCE(TRIM(short_name), '') <> ''
+        """,
+        "ALTER TABLE daily_piece_work ADD COLUMN IF NOT EXISTS short_name VARCHAR(64) DEFAULT ''",
+        """
+        CREATE TABLE IF NOT EXISTS employee_job_rates (
+            id          SERIAL PRIMARY KEY,
+            uniqid      VARCHAR(32) NOT NULL,
+            job_rate_id INTEGER NOT NULL REFERENCES job_rate_master(id) ON DELETE CASCADE,
+            created_at  TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE(uniqid, job_rate_id)
+        )
+        """,
+        "CREATE INDEX IF NOT EXISTS idx_employee_job_rates_uniqid ON employee_job_rates (uniqid)",
         "CREATE INDEX IF NOT EXISTS idx_daily_attendance_month_uniqid ON daily_attendance (month_year, uniqid)",
         """
         CREATE TABLE IF NOT EXISTS daily_piece_work (
@@ -459,6 +501,24 @@ async def ensure_standalone_schema(db: AsyncSession) -> None:
         )
         """,
         "CREATE INDEX IF NOT EXISTS idx_daily_piece_work_uniqid_date ON daily_piece_work (uniqid, work_date)",
+        """
+        CREATE TABLE IF NOT EXISTS payroll_users (
+            id              SERIAL PRIMARY KEY,
+            username        VARCHAR(100) NOT NULL UNIQUE,
+            full_name       VARCHAR(150) DEFAULT '',
+            password_hash   TEXT NOT NULL,
+            is_admin        BOOLEAN NOT NULL DEFAULT FALSE,
+            is_active       BOOLEAN NOT NULL DEFAULT TRUE,
+            can_view        BOOLEAN NOT NULL DEFAULT TRUE,
+            can_modify      BOOLEAN NOT NULL DEFAULT FALSE,
+            can_delete      BOOLEAN NOT NULL DEFAULT FALSE,
+            can_view_salary BOOLEAN NOT NULL DEFAULT FALSE,
+            can_view_rates  BOOLEAN NOT NULL DEFAULT FALSE,
+            allowed_modules JSONB NOT NULL DEFAULT '["employee_details"]'::jsonb,
+            created_at      TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at      TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )
+        """,
         """
         INSERT INTO company_profile (
             company_name, address, category, pf_no, esi_no, pan_no, lin_no, is_active
@@ -483,6 +543,30 @@ async def ensure_standalone_schema(db: AsyncSession) -> None:
                 "SELECT setval('empmaster_ldgno_seq', GREATEST(COALESCE((SELECT MAX(ldgno) FROM empmaster), 0), 1000), true)"
             )
         )
+        has_admin = await db.scalar(
+            text("SELECT EXISTS(SELECT 1 FROM payroll_users WHERE is_admin = TRUE)")
+        )
+        if not has_admin:
+            await db.execute(
+                text(
+                    """
+                    INSERT INTO payroll_users (
+                        username, full_name, password_hash, is_admin, is_active,
+                        can_view, can_modify, can_delete, can_view_salary, can_view_rates,
+                        allowed_modules
+                    ) VALUES (
+                        'admin', 'Administrator', :password_hash, TRUE, TRUE,
+                        TRUE, TRUE, TRUE, TRUE, TRUE,
+                        CAST(:allowed_modules AS JSONB)
+                    )
+                    ON CONFLICT (username) DO NOTHING
+                    """
+                ),
+                {
+                    "password_hash": hash_password("admin"),
+                    "allowed_modules": json.dumps(ALL_MODULES),
+                },
+            )
 
 
 async def generate_next_uniqid(db: AsyncSession) -> str:
@@ -555,7 +639,9 @@ async def list_employees(db: AsyncSession, q: str | None = None) -> list[Employe
             COALESCE(NULLIF(TRIM(e.uanno), ''), e.uan, '') AS uanno,
             COALESCE(e.salaryname, '') AS salaryname,
             (e.photo_data IS NOT NULL AND OCTET_LENGTH(e.photo_data) > 0) AS has_photo,
-            (SELECT COUNT(*)::INTEGER FROM emp_attachments a WHERE a.ldgno = e.ldgno) AS attachments_count
+            (SELECT COUNT(*)::INTEGER FROM emp_attachments a WHERE a.ldgno = e.ldgno) AS attachments_count,
+            COALESCE(e.overtime_enabled, FALSE) AS overtime_enabled,
+            COALESCE(e.contract_enabled, FALSE) AS contract_enabled
         FROM empmaster e
         LEFT JOIN ledger l ON l.ldgno = e.ldgno
         WHERE (
@@ -817,7 +903,9 @@ async def fetch_employee_detail(db: AsyncSession, ldgno: int) -> EmployeeDetailR
             COALESCE(e.empbankname, '') AS empbankname,
             COALESCE(e.empbankadd, '') AS empbankadd,
             (e.photo_data IS NOT NULL AND OCTET_LENGTH(e.photo_data) > 0) AS has_photo,
-            (SELECT COUNT(*)::INTEGER FROM emp_attachments a WHERE a.ldgno = e.ldgno) AS attachments_count
+            (SELECT COUNT(*)::INTEGER FROM emp_attachments a WHERE a.ldgno = e.ldgno) AS attachments_count,
+            COALESCE(e.overtime_enabled, FALSE) AS overtime_enabled,
+            COALESCE(e.contract_enabled, FALSE) AS contract_enabled
         FROM empmaster e
         LEFT JOIN ledger l ON l.ldgno = e.ldgno
         LEFT JOIN ledger s ON s.ldgno = e.salarycd
@@ -829,7 +917,15 @@ async def fetch_employee_detail(db: AsyncSession, ldgno: int) -> EmployeeDetailR
     if emp_row is None:
         raise AppServiceError(404, f"Employee record {ldgno} not found.")
 
-    employee = EmployeeRecord.model_validate(emp_row)
+    allowed_ids = list(
+        (
+            await db.scalars(
+                text("SELECT job_rate_id FROM employee_job_rates WHERE uniqid = :uid ORDER BY job_rate_id ASC"),
+                {"uid": emp_row["uniqid"]},
+            )
+        ).all()
+    )
+    employee = EmployeeRecord.model_validate({**dict(emp_row), "allowed_job_rate_ids": [int(x) for x in allowed_ids]})
 
     cl_loan_raw = await db.scalar(
         text("SELECT COALESCE(ABS(SUM(signed_amt)), 0) FROM voutran WHERE vouldgcd = :ldgno"),
@@ -1098,7 +1194,7 @@ async def upsert_employee(
                 tds_amt, perbonus, fuelallowance, loaninstpb, salarycd, salaryname, loaninst,
                 paymode, bankaccno, bankaccopdt, ot, pfno, uanno, wagelimitforpf,
                 esino, edlino, bloodgroup, form24code, fileno, dispeno, licno,
-                licjoindt, unit, resigndt, notes
+                licjoindt, unit, resigndt, notes, overtime_enabled, contract_enabled
             ) VALUES (
                 :ldgno, :uniqid, :accode, :empname, :ldgmailadd, :city, :pin, :ldgpanno,
                 :empgujname, :fathername, :joindate, :desig, :department, :empdept,
@@ -1107,7 +1203,7 @@ async def upsert_employee(
                 :tds_amt, :perbonus, :fuelallowance, :loaninstpb, :salarycd, :salaryname, :loaninst,
                 :paymode, :bankaccno, :bankaccopdt, :ot, :pfno, :uanno, :wagelimitforpf,
                 :esino, :edlino, :bloodgroup, :form24code, :fileno, :dispeno, :licno,
-                :licjoindt, :unit, :resigndt, :notes
+                :licjoindt, :unit, :resigndt, :notes, :overtime_enabled, :contract_enabled
             )
             ON CONFLICT (ldgno) DO UPDATE SET
                 accode          = EXCLUDED.accode,
@@ -1164,7 +1260,9 @@ async def upsert_employee(
                 licjoindt       = EXCLUDED.licjoindt,
                 unit            = EXCLUDED.unit,
                 resigndt        = EXCLUDED.resigndt,
-                notes           = EXCLUDED.notes
+                notes           = EXCLUDED.notes,
+                overtime_enabled = EXCLUDED.overtime_enabled,
+                contract_enabled = EXCLUDED.contract_enabled
             """
         )
 
@@ -1226,8 +1324,28 @@ async def upsert_employee(
             "unit": unit,
             "resigndt": payload.resigndt,
             "notes": payload.notes.strip(),
+            "overtime_enabled": bool(payload.overtime_enabled),
+            "contract_enabled": bool(payload.contract_enabled),
         }
         await db.execute(upsert_sql, params)
+
+        await db.execute(
+            text("DELETE FROM employee_job_rates WHERE uniqid = :uid"),
+            {"uid": uniqid},
+        )
+        if payload.contract_enabled and payload.allowed_job_rate_ids:
+            unique_jr_ids = sorted({int(x) for x in payload.allowed_job_rate_ids if int(x) > 0})
+            for jrid in unique_jr_ids:
+                await db.execute(
+                    text(
+                        """
+                        INSERT INTO employee_job_rates (uniqid, job_rate_id)
+                        SELECT :uid, id FROM job_rate_master WHERE id = :jrid
+                        ON CONFLICT (uniqid, job_rate_id) DO NOTHING
+                        """
+                    ),
+                    {"uid": uniqid, "jrid": jrid},
+                )
 
     return await fetch_employee_detail(db, target_ldgno)
 
@@ -2594,17 +2712,27 @@ async def commit_salary_sheet(
 # Item & Job Rate Master CRUD
 # ---------------------------------------------------------------------------
 
-async def list_items(db: AsyncSession) -> list[ItemMasterItem]:
+async def list_items(db: AsyncSession, q: str | None = None) -> list[ItemMasterItem]:
+    search = (q or "").strip().lower()
+    like_pat = f"%{search}%"
     items = (
         await db.execute(
             text(
                 """
-                SELECT id, item_name, COALESCE(description, '') AS description,
-                       COALESCE(is_active, TRUE) AS is_active, created_at
-                FROM item_master
-                ORDER BY item_name ASC
+                SELECT DISTINCT i.id, i.item_name, COALESCE(i.description, '') AS description,
+                       COALESCE(i.is_active, TRUE) AS is_active, i.created_at
+                FROM item_master i
+                LEFT JOIN job_rate_master j ON j.item_id = i.id
+                WHERE (
+                    :search = ''
+                    OR LOWER(i.item_name) LIKE :like_pat
+                    OR LOWER(COALESCE(j.operation_name, '')) LIKE :like_pat
+                    OR LOWER(COALESCE(j.short_name, '')) LIKE :like_pat
+                )
+                ORDER BY i.item_name ASC
                 """
-            )
+            ),
+            {"search": search, "like_pat": like_pat},
         )
     ).mappings().all()
     rates = (
@@ -2612,6 +2740,7 @@ async def list_items(db: AsyncSession) -> list[ItemMasterItem]:
             text(
                 """
                 SELECT id, item_id, operation_name,
+                       COALESCE(short_name, '') AS short_name,
                        COALESCE(rate_per_piece, 0.00)::DOUBLE PRECISION AS rate_per_piece,
                        COALESCE(is_active, TRUE) AS is_active
                 FROM job_rate_master
@@ -2634,7 +2763,7 @@ async def list_items(db: AsyncSession) -> list[ItemMasterItem]:
 
 
 async def create_item(db: AsyncSession, payload: ItemMasterPayload) -> ItemMasterItem:
-    item_name = (payload.item_name or "").strip()[:150]
+    item_name = to_title_case_label(payload.item_name)[:150]
     if not item_name:
         raise AppServiceError(400, "Item Name is required.", "item_name")
     async with db.begin():
@@ -2664,7 +2793,7 @@ async def create_item(db: AsyncSession, payload: ItemMasterPayload) -> ItemMaste
 
 
 async def update_item(db: AsyncSession, item_id: int, payload: ItemMasterPayload) -> ItemMasterItem:
-    item_name = (payload.item_name or "").strip()[:150]
+    item_name = to_title_case_label(payload.item_name)[:150]
     if not item_name:
         raise AppServiceError(400, "Item Name is required.", "item_name")
     async with db.begin():
@@ -2712,42 +2841,42 @@ async def delete_item(db: AsyncSession, item_id: int) -> DeleteResponse:
     return DeleteResponse(deleted=True, ldgno=item_id)
 
 
-async def list_job_rates(db: AsyncSession, item_id: int | None = None) -> list[JobRateItem]:
-    if item_id is not None:
-        rows = (
-            await db.execute(
-                text(
-                    """
-                    SELECT id, item_id, operation_name,
-                           COALESCE(rate_per_piece, 0.00)::DOUBLE PRECISION AS rate_per_piece,
-                           COALESCE(is_active, TRUE) AS is_active
-                    FROM job_rate_master
-                    WHERE item_id = :item_id
-                    ORDER BY operation_name ASC
-                    """
-                ),
-                {"item_id": item_id},
-            )
-        ).mappings().all()
-    else:
-        rows = (
-            await db.execute(
-                text(
-                    """
-                    SELECT id, item_id, operation_name,
-                           COALESCE(rate_per_piece, 0.00)::DOUBLE PRECISION AS rate_per_piece,
-                           COALESCE(is_active, TRUE) AS is_active
-                    FROM job_rate_master
-                    ORDER BY item_id ASC, operation_name ASC
-                    """
-                )
-            )
-        ).mappings().all()
+async def list_job_rates(
+    db: AsyncSession,
+    item_id: int | None = None,
+    q: str | None = None,
+) -> list[JobRateItem]:
+    search = (q or "").strip().lower()
+    like_pat = f"%{search}%"
+    rows = (
+        await db.execute(
+            text(
+                """
+                SELECT j.id, j.item_id, j.operation_name,
+                       COALESCE(j.short_name, '') AS short_name,
+                       COALESCE(j.rate_per_piece, 0.00)::DOUBLE PRECISION AS rate_per_piece,
+                       COALESCE(j.is_active, TRUE) AS is_active
+                FROM job_rate_master j
+                JOIN item_master i ON i.id = j.item_id
+                WHERE (CAST(:item_id AS INTEGER) IS NULL OR j.item_id = CAST(:item_id AS INTEGER))
+                  AND (
+                      :search = ''
+                      OR LOWER(COALESCE(j.short_name, '')) LIKE :like_pat
+                      OR LOWER(j.operation_name) LIKE :like_pat
+                      OR LOWER(i.item_name) LIKE :like_pat
+                  )
+                ORDER BY j.item_id ASC, j.operation_name ASC
+                """
+            ),
+            {"item_id": item_id, "search": search, "like_pat": like_pat},
+        )
+    ).mappings().all()
     return [JobRateItem.model_validate(r) for r in rows]
 
 
 async def create_job_rate(db: AsyncSession, payload: JobRatePayload) -> JobRateItem:
-    op_name = (payload.operation_name or "").strip()[:150]
+    op_name = to_title_case_label(payload.operation_name)[:150]
+    short_name = (payload.short_name or "").strip()[:64]
     if not op_name:
         raise AppServiceError(400, "Operation Name is required.", "operation_name")
     rate = round2(payload.rate_per_piece)
@@ -2761,31 +2890,72 @@ async def create_job_rate(db: AsyncSession, payload: JobRatePayload) -> JobRateI
         )
         if not item_exists:
             raise AppServiceError(404, f"Item {payload.item_id} not found.", "item_id")
-        dup = await db.scalar(
-            text(
-                """
-                SELECT EXISTS(
-                    SELECT 1 FROM job_rate_master
+
+        existing_op = (
+            await db.execute(
+                text(
+                    """
+                    SELECT id, item_id, operation_name, COALESCE(short_name, '') AS short_name,
+                           rate_per_piece::DOUBLE PRECISION AS rate_per_piece, is_active
+                    FROM job_rate_master
                     WHERE item_id = :item_id AND LOWER(operation_name) = LOWER(:op)
-                )
-                """
-            ),
-            {"item_id": payload.item_id, "op": op_name},
-        )
-        if dup:
-            raise AppServiceError(409, f"Operation '{op_name}' already exists for this item.", "operation_name")
+                    LIMIT 1
+                    """
+                ),
+                {"item_id": payload.item_id, "op": op_name},
+            )
+        ).mappings().first()
+
+        final_op = op_name
+        if existing_op is not None:
+            if round2(existing_op["rate_per_piece"]) == rate:
+                return JobRateItem.model_validate(existing_op)
+            # Same operation_name with a different rate -> generate numbered name (e.g. Op 1, Op 2)
+            idx = 1
+            while True:
+                candidate = f"{op_name} {idx}"[:150]
+                cand_row = (
+                    await db.execute(
+                        text(
+                            """
+                            SELECT id, item_id, operation_name, COALESCE(short_name, '') AS short_name,
+                                   rate_per_piece::DOUBLE PRECISION AS rate_per_piece, is_active
+                            FROM job_rate_master
+                            WHERE item_id = :item_id AND LOWER(operation_name) = LOWER(:op)
+                            LIMIT 1
+                            """
+                        ),
+                        {"item_id": payload.item_id, "op": candidate},
+                    )
+                ).mappings().first()
+                if cand_row is None:
+                    final_op = candidate
+                    break
+                if round2(cand_row["rate_per_piece"]) == rate:
+                    return JobRateItem.model_validate(cand_row)
+                idx += 1
+
+        if short_name:
+            dup_sn = await db.scalar(
+                text("SELECT EXISTS(SELECT 1 FROM job_rate_master WHERE LOWER(TRIM(short_name)) = LOWER(:sn))"),
+                {"sn": short_name},
+            )
+            if dup_sn:
+                raise AppServiceError(409, f"Short Name '{short_name}' is already in use.", "short_name")
         row = (
             await db.execute(
                 text(
                     """
-                    INSERT INTO job_rate_master (item_id, operation_name, rate_per_piece, is_active)
-                    VALUES (:item_id, :op, :rate, :is_active)
-                    RETURNING id, item_id, operation_name, rate_per_piece::DOUBLE PRECISION AS rate_per_piece, is_active
+                    INSERT INTO job_rate_master (item_id, operation_name, short_name, rate_per_piece, is_active)
+                    VALUES (:item_id, :op, :sn, :rate, :is_active)
+                    RETURNING id, item_id, operation_name, COALESCE(short_name, '') AS short_name,
+                              rate_per_piece::DOUBLE PRECISION AS rate_per_piece, is_active
                     """
                 ),
                 {
                     "item_id": payload.item_id,
-                    "op": op_name,
+                    "op": final_op,
+                    "sn": short_name,
                     "rate": float(rate),
                     "is_active": bool(payload.is_active),
                 },
@@ -2795,7 +2965,8 @@ async def create_job_rate(db: AsyncSession, payload: JobRatePayload) -> JobRateI
 
 
 async def update_job_rate(db: AsyncSession, job_rate_id: int, payload: JobRatePayload) -> JobRateItem:
-    op_name = (payload.operation_name or "").strip()[:150]
+    op_name = to_title_case_label(payload.operation_name)[:150]
+    short_name = (payload.short_name or "").strip()[:64]
     if not op_name:
         raise AppServiceError(400, "Operation Name is required.", "operation_name")
     rate = round2(payload.rate_per_piece)
@@ -2803,20 +2974,37 @@ async def update_job_rate(db: AsyncSession, job_rate_id: int, payload: JobRatePa
         raise AppServiceError(400, "Rate per piece cannot be negative.", "rate_per_piece")
 
     async with db.begin():
+        if short_name:
+            dup_sn = await db.scalar(
+                text(
+                    """
+                    SELECT EXISTS(
+                        SELECT 1 FROM job_rate_master
+                        WHERE LOWER(TRIM(short_name)) = LOWER(:sn) AND id <> :id
+                    )
+                    """
+                ),
+                {"sn": short_name, "id": job_rate_id},
+            )
+            if dup_sn:
+                raise AppServiceError(409, f"Short Name '{short_name}' is already in use.", "short_name")
         row = (
             await db.execute(
                 text(
                     """
                     UPDATE job_rate_master
-                    SET item_id = :item_id, operation_name = :op, rate_per_piece = :rate, is_active = :is_active
+                    SET item_id = :item_id, operation_name = :op, short_name = :sn,
+                        rate_per_piece = :rate, is_active = :is_active
                     WHERE id = :id
-                    RETURNING id, item_id, operation_name, rate_per_piece::DOUBLE PRECISION AS rate_per_piece, is_active
+                    RETURNING id, item_id, operation_name, COALESCE(short_name, '') AS short_name,
+                              rate_per_piece::DOUBLE PRECISION AS rate_per_piece, is_active
                     """
                 ),
                 {
                     "id": job_rate_id,
                     "item_id": payload.item_id,
                     "op": op_name,
+                    "sn": short_name,
                     "rate": float(rate),
                     "is_active": bool(payload.is_active),
                 },
@@ -2851,6 +3039,244 @@ def _normalize_att_status(value: str | None) -> str:
     raise AppServiceError(400, f"Invalid attendance status '{value}'. Allowed: P, A, H, L, WO.", "status")
 
 
+async def import_contract_rates_rows(
+    db: AsyncSession,
+    raw_rows: list[dict[str, Any]],
+    sync_explicit_employees: bool = True,
+) -> dict[str, Any]:
+    """Import (emp_code, item_name, rate_per_piece) rows with Title Case, numbered duplicates, and explicit employee links."""
+    normalized_rows: list[tuple[str, str, str, Decimal]] = []
+    for r in raw_rows:
+        emp_code = str(r.get("emp_code") or "").strip().upper()
+        raw_item = str(r.get("item_name") or "").strip()
+        if not raw_item:
+            continue
+        base_item = to_title_case_label(raw_item)[:140]
+        if not base_item or base_item.lower() == "item name":
+            continue
+        raw_op = str(r.get("operation_name") or "").strip()
+        base_op = to_title_case_label(raw_op)[:140] if raw_op else base_item
+        try:
+            rate = round2(Decimal(str(r.get("rate_per_piece") or "0").strip() or "0"))
+        except Exception:
+            rate = Decimal("0.00")
+        normalized_rows.append((emp_code, base_item, base_op, rate))
+
+    # Group distinct rates per (base_item.lower(), base_op.lower())
+    distinct_rates: dict[tuple[str, str], list[Decimal]] = {}
+    for _, b_item, b_op, rate in normalized_rows:
+        k = (b_item.lower(), b_op.lower())
+        lst = distinct_rates.setdefault(k, [])
+        if rate not in lst:
+            lst.append(rate)
+
+    items_created = 0
+    rates_created = 0
+    rates_reused = 0
+    links_created = 0
+    links_removed = 0
+    employees_enabled: set[str] = set()
+    explicit_jr_by_emp: dict[str, set[int]] = {}
+
+    async with db.begin():
+        for emp_code, b_item, b_op, rate in normalized_rows:
+            k = (b_item.lower(), b_op.lower())
+            rate_list = distinct_rates[k]
+            if len(rate_list) > 1:
+                num_idx = rate_list.index(rate) + 1
+                target_item_name = f"{b_item} {num_idx}"[:150]
+                target_op_name = f"{b_op} {num_idx}"[:150]
+            else:
+                target_item_name = b_item[:150]
+                target_op_name = b_op[:150]
+
+            # Check if exact (item_name, operation_name, rate_per_piece) already exists
+            exact_jr = (
+                await db.execute(
+                    text(
+                        """
+                        SELECT j.id AS jr_id, j.rate_per_piece::DOUBLE PRECISION AS rate_per_piece, i.id AS item_id
+                        FROM job_rate_master j
+                        JOIN item_master i ON i.id = j.item_id
+                        WHERE LOWER(i.item_name) = LOWER(:iname)
+                          AND LOWER(j.operation_name) = LOWER(:oname)
+                        LIMIT 1
+                        """
+                    ),
+                    {"iname": target_item_name, "oname": target_op_name},
+                )
+            ).mappings().first()
+
+            if exact_jr is not None and round2(exact_jr["rate_per_piece"]) == rate:
+                jr_id = int(exact_jr["jr_id"])
+                rates_reused += 1
+            else:
+                # If target_item_name exists with a different rate, disambiguate with next free number
+                if exact_jr is not None:
+                    n = 1
+                    while True:
+                        cand_item = f"{b_item} {n}"[:150]
+                        cand_op = f"{b_op} {n}"[:150]
+                        cand_jr = (
+                            await db.execute(
+                                text(
+                                    """
+                                    SELECT j.id AS jr_id, j.rate_per_piece::DOUBLE PRECISION AS rate_per_piece
+                                    FROM job_rate_master j
+                                    JOIN item_master i ON i.id = j.item_id
+                                    WHERE LOWER(i.item_name) = LOWER(:iname)
+                                      AND LOWER(j.operation_name) = LOWER(:oname)
+                                    LIMIT 1
+                                    """
+                                ),
+                                {"iname": cand_item, "oname": cand_op},
+                            )
+                        ).mappings().first()
+                        if cand_jr is None:
+                            target_item_name = cand_item
+                            target_op_name = cand_op
+                            break
+                        if round2(cand_jr["rate_per_piece"]) == rate:
+                            target_item_name = cand_item
+                            target_op_name = cand_op
+                            jr_id = int(cand_jr["jr_id"])
+                            rates_reused += 1
+                            exact_jr = cand_jr
+                            break
+                        n += 1
+
+                if exact_jr is None or round2(exact_jr["rate_per_piece"]) != rate:
+                    item_id = await db.scalar(
+                        text("SELECT id FROM item_master WHERE LOWER(item_name) = LOWER(:iname) LIMIT 1"),
+                        {"iname": target_item_name},
+                    )
+                    if item_id is None:
+                        item_id = await db.scalar(
+                            text(
+                                """
+                                INSERT INTO item_master (item_name, description, is_active)
+                                VALUES (:iname, '', TRUE)
+                                RETURNING id
+                                """
+                            ),
+                            {"iname": target_item_name},
+                        )
+                        items_created += 1
+
+                    jr_id = await db.scalar(
+                        text(
+                            """
+                            INSERT INTO job_rate_master (item_id, operation_name, short_name, rate_per_piece, is_active)
+                            VALUES (:item_id, :oname, '', :rate, TRUE)
+                            RETURNING id
+                            """
+                        ),
+                        {"item_id": int(item_id), "oname": target_op_name, "rate": float(rate)},
+                    )
+                    rates_created += 1
+
+            # Link to employee_job_rates & enable contract_enabled ONLY when Column A explicitly has an employee code
+            if emp_code:
+                emp_exists = await db.scalar(
+                    text("SELECT EXISTS(SELECT 1 FROM empmaster WHERE TRIM(uniqid) = :uid)"),
+                    {"uid": emp_code},
+                )
+                if emp_exists:
+                    explicit_jr_by_emp.setdefault(emp_code, set()).add(int(jr_id))
+                    res = await db.execute(
+                        text(
+                            """
+                            INSERT INTO employee_job_rates (uniqid, job_rate_id)
+                            VALUES (:uid, :jr_id)
+                            ON CONFLICT (uniqid, job_rate_id) DO NOTHING
+                            """
+                        ),
+                        {"uid": emp_code, "jr_id": int(jr_id)},
+                    )
+                    links_created += int(res.rowcount or 0)
+                    if emp_code not in employees_enabled:
+                        await db.execute(
+                            text("UPDATE empmaster SET contract_enabled = TRUE WHERE TRIM(uniqid) = :uid"),
+                            {"uid": emp_code},
+                        )
+                        employees_enabled.add(emp_code)
+
+        if sync_explicit_employees:
+            for emp_code, keep_ids in explicit_jr_by_emp.items():
+                del_res = await db.execute(
+                    text(
+                        """
+                        DELETE FROM employee_job_rates
+                        WHERE uniqid = :uid AND NOT (job_rate_id = ANY(:keep_ids))
+                        """
+                    ),
+                    {"uid": emp_code, "keep_ids": sorted(keep_ids)},
+                )
+                links_removed += int(del_res.rowcount or 0)
+
+    return {
+        "total_rows": len(normalized_rows),
+        "items_created": items_created,
+        "rates_created": rates_created,
+        "rates_reused": rates_reused,
+        "links_created": links_created,
+        "links_removed": links_removed,
+        "employees_enabled": sorted(employees_enabled),
+    }
+
+
+async def assign_employee_job_rates(
+    db: AsyncSession,
+    uniqid: str,
+    payload: EmployeeJobRatesAssignRequest,
+) -> EmployeeJobRatesAssignResponse:
+    uid = (uniqid or "").strip()
+    emp = (
+        await db.execute(
+            text(
+                """
+                SELECT ldgno, COALESCE(contract_enabled, FALSE) AS contract_enabled
+                FROM empmaster
+                WHERE TRIM(COALESCE(uniqid, '')) = :uid
+                LIMIT 1
+                """
+            ),
+            {"uid": uid},
+        )
+    ).mappings().first()
+    if emp is None:
+        raise ServiceError(404, f"Employee '{uid}' not found.")
+
+    clean_ids = sorted({int(i) for i in (payload.job_rate_ids or []) if int(i) > 0})
+    await db.execute(text("DELETE FROM employee_job_rates WHERE uniqid = :uid"), {"uid": uid})
+    for jr_id in clean_ids:
+        await db.execute(
+            text(
+                """
+                INSERT INTO employee_job_rates (uniqid, job_rate_id)
+                VALUES (:uid, :jr_id)
+                ON CONFLICT (uniqid, job_rate_id) DO NOTHING
+                """
+            ),
+            {"uid": uid, "jr_id": jr_id},
+        )
+
+    contract_enabled = bool(emp["contract_enabled"])
+    if payload.enable_contract_if_assigned and len(clean_ids) > 0 and not contract_enabled:
+        await db.execute(
+            text("UPDATE empmaster SET contract_enabled = TRUE WHERE ldgno = :ldgno"),
+            {"ldgno": int(emp["ldgno"])},
+        )
+        contract_enabled = True
+
+    await db.commit()
+    return EmployeeJobRatesAssignResponse(
+        uniqid=uid,
+        contract_enabled=contract_enabled,
+        allowed_job_rate_ids=clean_ids,
+    )
+
+
 def _month_bounds(month_year: str) -> tuple[int, int, int, str]:
     dt = _parse_month_label_to_date(month_year)
     yr, mon = dt.year, dt.month
@@ -2874,10 +3300,14 @@ async def get_attendance_matrix(
     db: AsyncSession,
     month_year: str,
     company_id: int | None = None,
+    overtime_or_contract: bool = False,
+    q: str | None = None,
 ) -> AttendanceMatrixResponse:
     yr, mon, days_in_month, canonical = _month_bounds(month_year)
     start_dt = date(yr, mon, 1)
     end_dt = date(yr, mon, days_in_month)
+    search = (q or "").strip().lower()
+    like_pat = f"%{search}%"
 
     day_headers: list[AttendanceDayMeta] = []
     wednesday_days: set[int] = set()
@@ -2904,6 +3334,8 @@ async def get_attendance_matrix(
                     COALESCE(NULLIF(TRIM(e.uniqid), ''), 'EMP-' || LPAD(e.ldgno::TEXT, 4, '0')) AS uniqid,
                     COALESCE(NULLIF(TRIM(e.empname), ''), l.ldgname, '') AS empname,
                     COALESCE(e.salarytype, 'FIXED') AS salarytype,
+                    COALESCE(e.overtime_enabled, FALSE) AS overtime_enabled,
+                    COALESCE(e.contract_enabled, FALSE) AS contract_enabled,
                     CASE
                         WHEN UPPER(TRIM(COALESCE(e.salarytype, 'FIXED'))) = 'DAILY WAGES' THEN COALESCE(NULLIF(e.daily_rate, 0.0), e.rate, 0.0)
                         ELSE COALESCE(NULLIF(e.rate, 0.0), COALESCE(e.salaryamt, 0.0) / 26.0)
@@ -2911,11 +3343,25 @@ async def get_attendance_matrix(
                 FROM empmaster e
                 LEFT JOIN ledger l ON l.ldgno = e.ldgno
                 WHERE e.resigndt IS NULL
+                  AND (:ot_or_contract = FALSE OR COALESCE(e.overtime_enabled, FALSE) = TRUE OR COALESCE(e.contract_enabled, FALSE) = TRUE)
+                  AND (
+                      :search = ''
+                      OR LOWER(COALESCE(NULLIF(TRIM(e.empname), ''), l.ldgname, '')) LIKE :like_pat
+                      OR LOWER(COALESCE(e.uniqid, '')) LIKE :like_pat
+                  )
                 ORDER BY COALESCE(NULLIF(TRIM(e.uniqid), ''), 'EMP-' || LPAD(e.ldgno::TEXT, 4, '0')) ASC
                 """
-            )
+            ),
+            {"ot_or_contract": bool(overtime_or_contract), "search": search, "like_pat": like_pat},
         )
     ).mappings().all()
+
+    jr_rows = (
+        await db.execute(text("SELECT uniqid, job_rate_id FROM employee_job_rates ORDER BY job_rate_id ASC"))
+    ).mappings().all()
+    jr_by_uid: dict[str, list[int]] = {}
+    for jr in jr_rows:
+        jr_by_uid.setdefault(str(jr["uniqid"]).strip(), []).append(int(jr["job_rate_id"]))
 
     att_rows = (
         await db.execute(
@@ -2942,6 +3388,24 @@ async def get_attendance_matrix(
         saved_map[(uid, day_num)] = dict(r)
         ot_by_emp[uid] = round2(ot_by_emp.get(uid, Decimal("0.00")) + Decimal(str(r["ot_hours"] or 0)))
         piece_by_emp[uid] = round2(piece_by_emp.get(uid, Decimal("0.00")) + Decimal(str(r["piece_earning"] or 0)))
+
+    piece_qty_rows = (
+        await db.execute(
+            text(
+                """
+                SELECT uniqid, COALESCE(SUM(quantity), 0.0)::DOUBLE PRECISION AS total_pieces
+                FROM daily_piece_work
+                WHERE work_date BETWEEN :start_dt AND :end_dt
+                GROUP BY uniqid
+                """
+            ),
+            {"start_dt": start_dt, "end_dt": end_dt},
+        )
+    ).mappings().all()
+    pieces_cnt_by_emp: dict[str, Decimal] = {
+        str(r["uniqid"]).strip(): round2(Decimal(str(r["total_pieces"] or 0)))
+        for r in piece_qty_rows
+    }
 
     matrix_rows: list[AttendanceMatrixRow] = []
     for e in emps:
@@ -2973,6 +3437,9 @@ async def get_attendance_matrix(
                 empname=str(e["empname"] or ""),
                 salarytype=str(e["salarytype"] or "FIXED"),
                 rate=round2(Decimal(str(e["rate"] or 0))),
+                overtime_enabled=bool(e["overtime_enabled"]),
+                contract_enabled=bool(e["contract_enabled"]),
+                allowed_job_rate_ids=jr_by_uid.get(uid, []),
                 days=days_dict,
                 p_count=p_cnt,
                 a_count=a_cnt,
@@ -2980,6 +3447,7 @@ async def get_attendance_matrix(
                 l_count=l_cnt,
                 wo_count=wo_cnt,
                 total_ot_hours=ot_by_emp.get(uid, Decimal("0.00")),
+                total_pieces=pieces_cnt_by_emp.get(uid, Decimal("0.00")),
                 total_piece_earning=piece_by_emp.get(uid, Decimal("0.00")),
             )
         )
@@ -2989,9 +3457,98 @@ async def get_attendance_matrix(
         year=yr,
         month=mon,
         days_in_month=days_in_month,
+        has_saved_records=len(att_rows) > 0,
         day_headers=day_headers,
         employees=matrix_rows,
     )
+
+
+async def get_saved_attendance_months(
+    db: AsyncSession,
+    company_id: int | None = None,
+) -> AttendanceSavedMonthsResponse:
+    if company_id is None:
+        rows = (
+            await db.execute(
+                text(
+                    """
+                    SELECT DISTINCT TO_CHAR(att_date, 'YYYY-MM') AS ym
+                    FROM daily_attendance
+                    ORDER BY ym DESC
+                    """
+                )
+            )
+        ).mappings().all()
+    else:
+        rows = (
+            await db.execute(
+                text(
+                    """
+                    SELECT DISTINCT TO_CHAR(att_date, 'YYYY-MM') AS ym
+                    FROM daily_attendance
+                    WHERE company_id = :cid OR company_id IS NULL
+                    ORDER BY ym DESC
+                    """
+                ),
+                {"cid": int(company_id)},
+            )
+        ).mappings().all()
+    months = [str(r["ym"]) for r in rows if r.get("ym")]
+    return AttendanceSavedMonthsResponse(
+        months=months,
+        latest_month=months[0] if months else None,
+    )
+
+
+async def init_attendance_month(
+    db: AsyncSession,
+    payload: AttendanceInitMonthRequest,
+) -> AttendanceInitMonthResponse:
+    yr, mon, days_in_month, canonical = _month_bounds(payload.month_year)
+    wed_dates = [
+        date(yr, mon, d)
+        for d in range(1, days_in_month + 1)
+        if date(yr, mon, d).weekday() == 2
+    ]
+    emps = (
+        await db.execute(
+            text(
+                """
+                SELECT COALESCE(NULLIF(TRIM(uniqid), ''), 'EMP-' || LPAD(ldgno::TEXT, 4, '0')) AS uniqid
+                FROM empmaster
+                WHERE resigndt IS NULL
+                ORDER BY ldgno ASC
+                """
+            )
+        )
+    ).mappings().all()
+
+    saved_count = 0
+    m_label = f"{calendar.month_abbr[mon]}-{yr}"
+    for emp in emps:
+        uid = str(emp["uniqid"]).strip()
+        for dt in wed_dates:
+            res = await db.execute(
+                text(
+                    """
+                    INSERT INTO daily_attendance (
+                        company_id, uniqid, att_date, month_year, status, ot_hours, day_earning, ot_earning
+                    ) VALUES (
+                        :company_id, :uniqid, :att_date, :month_year, 'WO', 0.00, 0.00, 0.00
+                    )
+                    ON CONFLICT (uniqid, att_date) DO NOTHING
+                    """
+                ),
+                {
+                    "company_id": payload.company_id,
+                    "uniqid": uid,
+                    "att_date": dt,
+                    "month_year": m_label,
+                },
+            )
+            saved_count += int(res.rowcount or 0)
+    await db.commit()
+    return AttendanceInitMonthResponse(month_year=canonical, saved_count=saved_count)
 
 
 async def save_attendance_matrix(
@@ -3150,6 +3707,8 @@ async def get_daily_attendance_entry(
                     COALESCE(NULLIF(TRIM(e.uniqid), ''), 'EMP-' || LPAD(e.ldgno::TEXT, 4, '0')) AS uniqid,
                     COALESCE(NULLIF(TRIM(e.empname), ''), l.ldgname, '') AS empname,
                     COALESCE(e.salarytype, 'FIXED') AS salarytype,
+                    COALESCE(e.overtime_enabled, FALSE) AS overtime_enabled,
+                    COALESCE(e.contract_enabled, FALSE) AS contract_enabled,
                     CASE
                         WHEN UPPER(TRIM(COALESCE(e.salarytype, 'FIXED'))) = 'DAILY WAGES' THEN COALESCE(NULLIF(e.daily_rate, 0.0), e.rate, 0.0)
                         ELSE COALESCE(NULLIF(e.rate, 0.0), COALESCE(e.salaryamt, 0.0) / 26.0)
@@ -3192,6 +3751,7 @@ async def get_daily_attendance_entry(
             text(
                 """
                 SELECT id, item_id, job_rate_id, item_name, operation_name,
+                       COALESCE(short_name, '') AS short_name,
                        rate_per_piece::DOUBLE PRECISION AS rate_per_piece,
                        quantity::DOUBLE PRECISION AS quantity,
                        amount::DOUBLE PRECISION AS amount
@@ -3219,12 +3779,24 @@ async def get_daily_attendance_entry(
         piece_earning = Decimal("0.00")
         remarks = ""
 
+    allowed_ids = list(
+        (
+            await db.scalars(
+                text("SELECT job_rate_id FROM employee_job_rates WHERE uniqid = :uid ORDER BY job_rate_id ASC"),
+                {"uid": emp["uniqid"]},
+            )
+        ).all()
+    )
+
     return DailyAttendanceEntryResponse(
         ldgno=int(emp["ldgno"]),
         uniqid=str(emp["uniqid"]),
         empname=str(emp["empname"] or ""),
         salarytype=str(emp["salarytype"] or "FIXED"),
         rate=rate,
+        overtime_enabled=bool(emp["overtime_enabled"]),
+        contract_enabled=bool(emp["contract_enabled"]),
+        allowed_job_rate_ids=[int(x) for x in allowed_ids],
         att_date=att_date,
         month_year=m_label,
         status=status,
@@ -3256,6 +3828,8 @@ async def save_daily_attendance_entry(
                     """
                     SELECT
                         COALESCE(NULLIF(TRIM(uniqid), ''), 'EMP-' || LPAD(ldgno::TEXT, 4, '0')) AS uniqid,
+                        COALESCE(overtime_enabled, FALSE) AS overtime_enabled,
+                        COALESCE(contract_enabled, FALSE) AS contract_enabled,
                         CASE
                             WHEN UPPER(TRIM(COALESCE(salarytype, 'FIXED'))) = 'DAILY WAGES' THEN COALESCE(NULLIF(daily_rate, 0.0), rate, 0.0)
                             ELSE COALESCE(NULLIF(rate, 0.0), COALESCE(salaryamt, 0.0) / 26.0)
@@ -3271,6 +3845,13 @@ async def save_daily_attendance_entry(
         if emp is None:
             raise AppServiceError(404, f"Employee '{uid}' not found.")
 
+        if ot_hours > 0 and not bool(emp["overtime_enabled"]):
+            raise AppServiceError(
+                400,
+                "Overtime is disabled for this employee in Employee Details.",
+                "ot_hours",
+            )
+
         canonical_uid = str(emp["uniqid"])
         rate = round2(Decimal(str(emp["rate"] or 0)))
         day_earning, ot_earning = _calc_day_and_ot_earning(status, rate, ot_hours)
@@ -3282,16 +3863,32 @@ async def save_daily_attendance_entry(
             rpp = round2(row.rate_per_piece)
             if qty <= 0 and not row.item_name.strip():
                 continue
+            if not bool(emp["contract_enabled"]):
+                raise AppServiceError(
+                    400,
+                    "Contract / Piece-Rate is disabled for this employee in Employee Details.",
+                    "piece_items",
+                )
             if qty < 0 or rpp < 0:
                 raise AppServiceError(400, "Piece rate and quantity cannot be negative.", "piece_items")
             amt = round2(rpp * qty)
             piece_earning = round2(piece_earning + amt)
+            sn = (row.short_name or "").strip()[:64]
+            if not sn and row.job_rate_id:
+                sn = str(
+                    await db.scalar(
+                        text("SELECT COALESCE(short_name, '') FROM job_rate_master WHERE id = :id"),
+                        {"id": row.job_rate_id},
+                    )
+                    or ""
+                ).strip()[:64]
             computed_pieces.append(
                 {
                     "item_id": row.item_id,
                     "job_rate_id": row.job_rate_id,
                     "item_name": row.item_name.strip()[:150] or "Item",
                     "operation_name": row.operation_name.strip()[:150] or "Operation",
+                    "short_name": sn,
                     "rate_per_piece": float(rpp),
                     "quantity": float(qty),
                     "amount": float(amt),
@@ -3345,10 +3942,10 @@ async def save_daily_attendance_entry(
                     """
                     INSERT INTO daily_piece_work (
                         attendance_id, uniqid, work_date, month_year, item_id, job_rate_id,
-                        item_name, operation_name, rate_per_piece, quantity, amount
+                        item_name, operation_name, short_name, rate_per_piece, quantity, amount
                     ) VALUES (
                         :attendance_id, :uniqid, :work_date, :month_year, :item_id, :job_rate_id,
-                        :item_name, :operation_name, :rate_per_piece, :quantity, :amount
+                        :item_name, :operation_name, :short_name, :rate_per_piece, :quantity, :amount
                     )
                     """
                 ),
@@ -3362,6 +3959,369 @@ async def save_daily_attendance_entry(
             )
 
     return await get_daily_attendance_entry(db, canonical_uid, payload.att_date)
+
+
+async def get_piece_work_monthly_grid(
+    db: AsyncSession,
+    uniqid: str,
+    month_year: str,
+) -> PieceWorkMonthlyGridResponse:
+    uid = (uniqid or "").strip()
+    yr, mon, days_in_month, canonical = _month_bounds(month_year)
+    start_dt = date(yr, mon, 1)
+    end_dt = date(yr, mon, days_in_month)
+
+    emp = (
+        await db.execute(
+            text(
+                """
+                SELECT
+                    e.ldgno::BIGINT AS ldgno,
+                    COALESCE(NULLIF(TRIM(e.uniqid), ''), 'EMP-' || LPAD(e.ldgno::TEXT, 4, '0')) AS uniqid,
+                    COALESCE(NULLIF(TRIM(e.empname), ''), l.ldgname, '') AS empname,
+                    COALESCE(e.salarytype, 'FIXED') AS salarytype,
+                    COALESCE(e.overtime_enabled, FALSE) AS overtime_enabled,
+                    COALESCE(e.contract_enabled, FALSE) AS contract_enabled
+                FROM empmaster e
+                LEFT JOIN ledger l ON l.ldgno = e.ldgno
+                WHERE TRIM(COALESCE(e.uniqid, '')) = :uid
+                   OR ('EMP-' || LPAD(e.ldgno::TEXT, 4, '0')) = :uid
+                LIMIT 1
+                """
+            ),
+            {"uid": uid},
+        )
+    ).mappings().first()
+    if emp is None:
+        raise AppServiceError(404, f"Employee '{uid}' not found.", "uniqid")
+
+    canonical_uid = str(emp["uniqid"]).strip()
+
+    day_headers: list[AttendanceDayMeta] = []
+    for d in range(1, days_in_month + 1):
+        cur = date(yr, mon, d)
+        day_headers.append(
+            AttendanceDayMeta(
+                day=d,
+                att_date=cur,
+                weekday=calendar.day_abbr[cur.weekday()],
+                is_wednesday=(cur.weekday() == 2),
+            )
+        )
+
+    assigned_rows = (
+        await db.execute(
+            text(
+                """
+                SELECT
+                    j.id AS job_rate_id,
+                    j.item_id,
+                    i.item_name,
+                    j.operation_name,
+                    COALESCE(j.short_name, '') AS short_name,
+                    COALESCE(j.rate_per_piece, 0.00)::DOUBLE PRECISION AS rate_per_piece
+                FROM employee_job_rates ejr
+                JOIN job_rate_master j ON j.id = ejr.job_rate_id
+                JOIN item_master i ON i.id = j.item_id
+                WHERE ejr.uniqid = :uid
+                ORDER BY i.item_name ASC, j.operation_name ASC, j.id ASC
+                """
+            ),
+            {"uid": canonical_uid},
+        )
+    ).mappings().all()
+
+    allowed_ids = [int(r["job_rate_id"]) for r in assigned_rows]
+    item_meta_map: dict[int, dict[str, Any]] = {}
+    ordered_jr_ids: list[int] = []
+    for r in assigned_rows:
+        jid = int(r["job_rate_id"])
+        item_meta_map[jid] = dict(r)
+        ordered_jr_ids.append(jid)
+
+    pw_rows = (
+        await db.execute(
+            text(
+                """
+                SELECT
+                    p.work_date,
+                    p.job_rate_id,
+                    p.item_id,
+                    p.item_name,
+                    p.operation_name,
+                    COALESCE(NULLIF(TRIM(p.short_name), ''), j.short_name, '') AS short_name,
+                    COALESCE(j.rate_per_piece, p.rate_per_piece, 0.00)::DOUBLE PRECISION AS rate_per_piece,
+                    COALESCE(p.quantity, 0.00)::DOUBLE PRECISION AS quantity
+                FROM daily_piece_work p
+                LEFT JOIN job_rate_master j ON j.id = p.job_rate_id
+                WHERE p.uniqid = :uid
+                  AND p.work_date BETWEEN :start_dt AND :end_dt
+                  AND p.job_rate_id IS NOT NULL
+                ORDER BY p.work_date ASC, p.id ASC
+                """
+            ),
+            {"uid": canonical_uid, "start_dt": start_dt, "end_dt": end_dt},
+        )
+    ).mappings().all()
+
+    qty_map: dict[tuple[int, int], Decimal] = {}
+    for pr in pw_rows:
+        jid = int(pr["job_rate_id"])
+        if jid not in item_meta_map:
+            item_meta_map[jid] = {
+                "job_rate_id": jid,
+                "item_id": pr["item_id"],
+                "item_name": str(pr["item_name"] or ""),
+                "operation_name": str(pr["operation_name"] or ""),
+                "short_name": str(pr["short_name"] or ""),
+                "rate_per_piece": float(pr["rate_per_piece"] or 0),
+            }
+            ordered_jr_ids.append(jid)
+        day_num = pr["work_date"].day
+        qty_map[(jid, day_num)] = round2(
+            qty_map.get((jid, day_num), Decimal("0.00")) + Decimal(str(pr["quantity"] or 0))
+        )
+
+    day_totals: dict[str, Decimal] = {str(d): Decimal("0.00") for d in range(1, days_in_month + 1)}
+    grand_total = Decimal("0.00")
+    grid_items: list[PieceWorkMonthlyGridItem] = []
+
+    for jid in ordered_jr_ids:
+        meta = item_meta_map[jid]
+        days_dict: dict[str, Decimal] = {}
+        row_total = Decimal("0.00")
+        for d in range(1, days_in_month + 1):
+            q = qty_map.get((jid, d), Decimal("0.00"))
+            days_dict[str(d)] = q
+            row_total = round2(row_total + q)
+            day_totals[str(d)] = round2(day_totals[str(d)] + q)
+        grand_total = round2(grand_total + row_total)
+        grid_items.append(
+            PieceWorkMonthlyGridItem(
+                job_rate_id=jid,
+                item_id=meta.get("item_id"),
+                item_name=str(meta.get("item_name") or ""),
+                operation_name=str(meta.get("operation_name") or ""),
+                short_name=str(meta.get("short_name") or ""),
+                rate_per_piece=round2(Decimal(str(meta.get("rate_per_piece") or 0))),
+                days=days_dict,
+                total_qty=row_total,
+            )
+        )
+
+    return PieceWorkMonthlyGridResponse(
+        ldgno=int(emp["ldgno"]),
+        uniqid=canonical_uid,
+        empname=str(emp["empname"] or ""),
+        salarytype=str(emp["salarytype"] or "FIXED"),
+        overtime_enabled=bool(emp["overtime_enabled"]),
+        contract_enabled=bool(emp["contract_enabled"]),
+        allowed_job_rate_ids=allowed_ids,
+        month_year=canonical,
+        year=yr,
+        month=mon,
+        days_in_month=days_in_month,
+        day_headers=day_headers,
+        items=grid_items,
+        day_totals=day_totals,
+        grand_total_qty=grand_total,
+    )
+
+
+async def save_piece_work_monthly_grid(
+    db: AsyncSession,
+    payload: PieceWorkMonthlyGridSaveRequest,
+) -> PieceWorkMonthlyGridSaveResponse:
+    uid = (payload.uniqid or "").strip()
+    _, _, _, canonical = _month_bounds(payload.month_year)
+
+    async with db.begin():
+        emp = (
+            await db.execute(
+                text(
+                    """
+                    SELECT
+                        e.ldgno::BIGINT AS ldgno,
+                        COALESCE(NULLIF(TRIM(e.uniqid), ''), 'EMP-' || LPAD(e.ldgno::TEXT, 4, '0')) AS uniqid,
+                        COALESCE(e.salarytype, 'FIXED') AS salarytype,
+                        COALESCE(e.contract_enabled, FALSE) AS contract_enabled,
+                        CASE
+                            WHEN UPPER(TRIM(COALESCE(e.salarytype, 'FIXED'))) = 'DAILY WAGES' THEN COALESCE(NULLIF(e.daily_rate, 0.0), e.rate, 0.0)
+                            ELSE COALESCE(NULLIF(e.rate, 0.0), COALESCE(e.salaryamt, 0.0) / 26.0)
+                        END::DOUBLE PRECISION AS rate
+                    FROM empmaster e
+                    WHERE TRIM(COALESCE(e.uniqid, '')) = :uid
+                       OR ('EMP-' || LPAD(e.ldgno::TEXT, 4, '0')) = :uid
+                    LIMIT 1
+                    """
+                ),
+                {"uid": uid},
+            )
+        ).mappings().first()
+        if emp is None:
+            raise AppServiceError(404, f"Employee '{uid}' not found.", "uniqid")
+        if not bool(emp["contract_enabled"]):
+            raise AppServiceError(
+                403,
+                "Contract piece-rate work is disabled for this employee in Employee Details.",
+                "contract_enabled",
+            )
+
+        canonical_uid = str(emp["uniqid"]).strip()
+        emp_rate = round2(Decimal(str(emp["rate"] or 0)))
+
+        jr_ids = sorted({int(c.job_rate_id) for c in payload.cells if int(c.job_rate_id) > 0})
+        jr_map: dict[int, dict[str, Any]] = {}
+        if jr_ids:
+            jr_rows = (
+                await db.execute(
+                    text(
+                        """
+                        SELECT j.id AS job_rate_id, j.item_id, i.item_name, j.operation_name,
+                               COALESCE(j.short_name, '') AS short_name,
+                               COALESCE(j.rate_per_piece, 0.00)::DOUBLE PRECISION AS rate_per_piece
+                        FROM job_rate_master j
+                        JOIN item_master i ON i.id = j.item_id
+                        WHERE j.id = ANY(:ids)
+                        """
+                    ),
+                    {"ids": jr_ids},
+                )
+            ).mappings().all()
+            jr_map = {int(r["job_rate_id"]): dict(r) for r in jr_rows}
+
+        affected_dates: set[date] = set()
+        saved_count = 0
+
+        for cell in payload.cells:
+            jid = int(cell.job_rate_id)
+            qty = round2(cell.quantity)
+            if qty < 0:
+                raise AppServiceError(400, "Piece quantity cannot be negative.", "quantity")
+            affected_dates.add(cell.work_date)
+
+            await db.execute(
+                text(
+                    """
+                    DELETE FROM daily_piece_work
+                    WHERE uniqid = :uid AND work_date = :dt AND job_rate_id = :jid
+                    """
+                ),
+                {"uid": canonical_uid, "dt": cell.work_date, "jid": jid},
+            )
+
+            if qty > 0:
+                meta = jr_map.get(jid)
+                if meta is None:
+                    raise AppServiceError(404, f"Job rate {jid} not found.", "job_rate_id")
+
+                m_label = f"{calendar.month_abbr[cell.work_date.month]}-{cell.work_date.year}"
+                default_st = "WO" if cell.work_date.weekday() == 2 else "P"
+                day_earn, ot_earn = _calc_day_and_ot_earning(default_st, emp_rate, Decimal("0.00"))
+                att_id = await db.scalar(
+                    text(
+                        """
+                        SELECT id FROM daily_attendance
+                        WHERE uniqid = :uid AND att_date = :dt
+                        LIMIT 1
+                        """
+                    ),
+                    {"uid": canonical_uid, "dt": cell.work_date},
+                )
+                if att_id is None:
+                    att_id = await db.scalar(
+                        text(
+                            """
+                            INSERT INTO daily_attendance (
+                                company_id, uniqid, att_date, month_year, status, ot_hours,
+                                day_earning, ot_earning, piece_earning, remarks
+                            ) VALUES (
+                                :company_id, :uniqid, :att_date, :month_year, :status, 0.00,
+                                :day_earning, :ot_earning, 0.00, ''
+                            )
+                            RETURNING id
+                            """
+                        ),
+                        {
+                            "company_id": payload.company_id,
+                            "uniqid": canonical_uid,
+                            "att_date": cell.work_date,
+                            "month_year": m_label,
+                            "status": default_st,
+                            "day_earning": float(day_earn),
+                            "ot_earning": float(ot_earn),
+                        },
+                    )
+
+                rate_pc = round2(Decimal(str(meta["rate_per_piece"] or 0)))
+                amt = round2(qty * rate_pc)
+                await db.execute(
+                    text(
+                        """
+                        INSERT INTO daily_piece_work (
+                            attendance_id, uniqid, work_date, month_year, item_id, job_rate_id,
+                            item_name, operation_name, short_name, rate_per_piece, quantity, amount
+                        ) VALUES (
+                            :attendance_id, :uniqid, :work_date, :month_year, :item_id, :job_rate_id,
+                            :item_name, :operation_name, :short_name, :rate_per_piece, :quantity, :amount
+                        )
+                        """
+                    ),
+                    {
+                        "attendance_id": int(att_id),
+                        "uniqid": canonical_uid,
+                        "work_date": cell.work_date,
+                        "month_year": m_label,
+                        "item_id": meta["item_id"],
+                        "job_rate_id": jid,
+                        "item_name": meta["item_name"],
+                        "operation_name": meta["operation_name"],
+                        "short_name": meta["short_name"],
+                        "rate_per_piece": float(rate_pc),
+                        "quantity": float(qty),
+                        "amount": float(amt),
+                    },
+                )
+                saved_count += 1
+            else:
+                saved_count += 1
+
+        for dt in affected_dates:
+            dt_piece_sum = round2(
+                Decimal(
+                    str(
+                        await db.scalar(
+                            text(
+                                """
+                                SELECT COALESCE(SUM(amount), 0.00)::DOUBLE PRECISION
+                                FROM daily_piece_work
+                                WHERE uniqid = :uid AND work_date = :dt
+                                """
+                            ),
+                            {"uid": canonical_uid, "dt": dt},
+                        )
+                        or 0
+                    )
+                )
+            )
+            await db.execute(
+                text(
+                    """
+                    UPDATE daily_attendance
+                    SET piece_earning = :pe
+                    WHERE uniqid = :uid AND att_date = :dt
+                    """
+                ),
+                {"pe": float(dt_piece_sum), "uid": canonical_uid, "dt": dt},
+            )
+
+    refreshed = await get_piece_work_monthly_grid(db, canonical_uid, canonical)
+    return PieceWorkMonthlyGridSaveResponse(
+        uniqid=canonical_uid,
+        month_year=canonical,
+        saved_count=saved_count,
+        grand_total_qty=refreshed.grand_total_qty,
+    )
 
 
 async def push_attendance_to_salary_preview(

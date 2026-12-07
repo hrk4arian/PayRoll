@@ -57,6 +57,9 @@ class EmployeeListItem(BaseModel):
     salaryname: str | None = ""
     has_photo: bool = False
     attachments_count: int = 0
+    overtime_enabled: bool = False
+    contract_enabled: bool = False
+    allowed_job_rate_ids: list[int] = []
 
 
 class LedgerLookupItem(BaseModel):
@@ -168,11 +171,17 @@ class EmployeeRecord(BaseModel):
     unit: str = "ALL"
     resigndt: date | None = None
     notes: str = ""
+    overtime_enabled: bool = False
+    contract_enabled: bool = False
+    allowed_job_rate_ids: list[int] = []
     empbankcode: str = ""
     empbankname: str = ""
     empbankadd: str = ""
     has_photo: bool = False
     attachments_count: int = 0
+    overtime_enabled: bool = False
+    contract_enabled: bool = False
+    allowed_job_rate_ids: list[int] = []
 
 
 class SalaryTrnRow(BaseModel):
@@ -295,6 +304,9 @@ class UpsertEmployeeRequest(BaseModel):
     unit: str = "ALL"
     resigndt: date | None = None
     notes: str = ""
+    overtime_enabled: bool = False
+    contract_enabled: bool = False
+    allowed_job_rate_ids: list[int] = []
 
 
 class DeleteResponse(BaseModel):
@@ -743,6 +755,7 @@ class JobRateItem(BaseModel):
     id: int
     item_id: int
     operation_name: str
+    short_name: str = ""
     rate_per_piece: MoneyDecimal = Decimal("0.00")
     is_active: bool = True
 
@@ -750,8 +763,20 @@ class JobRateItem(BaseModel):
 class JobRatePayload(BaseModel):
     item_id: int
     operation_name: str
+    short_name: str | None = ""
     rate_per_piece: MoneyDecimal = Decimal("0.00")
     is_active: bool = True
+
+
+class EmployeeJobRatesAssignRequest(BaseModel):
+    job_rate_ids: list[int] = []
+    enable_contract_if_assigned: bool = True
+
+
+class EmployeeJobRatesAssignResponse(BaseModel):
+    uniqid: str
+    contract_enabled: bool
+    allowed_job_rate_ids: list[int]
 
 
 class ItemMasterItem(BaseModel):
@@ -784,6 +809,9 @@ class AttendanceMatrixRow(BaseModel):
     empname: str
     salarytype: str = "FIXED"
     rate: MoneyDecimal = Decimal("0.00")
+    overtime_enabled: bool = False
+    contract_enabled: bool = False
+    allowed_job_rate_ids: list[int] = []
     days: dict[str, str]
     p_count: int = 0
     a_count: int = 0
@@ -791,6 +819,7 @@ class AttendanceMatrixRow(BaseModel):
     l_count: int = 0
     wo_count: int = 0
     total_ot_hours: MoneyDecimal = Decimal("0.00")
+    total_pieces: MoneyDecimal = Decimal("0.00")
     total_piece_earning: MoneyDecimal = Decimal("0.00")
 
 
@@ -799,8 +828,24 @@ class AttendanceMatrixResponse(BaseModel):
     year: int
     month: int
     days_in_month: int
+    has_saved_records: bool = False
     day_headers: list[AttendanceDayMeta]
     employees: list[AttendanceMatrixRow]
+
+
+class AttendanceSavedMonthsResponse(BaseModel):
+    months: list[str]
+    latest_month: str | None = None
+
+
+class AttendanceInitMonthRequest(BaseModel):
+    month_year: str
+    company_id: int | None = None
+
+
+class AttendanceInitMonthResponse(BaseModel):
+    month_year: str
+    saved_count: int
 
 
 class AttendanceMatrixCell(BaseModel):
@@ -826,6 +871,7 @@ class PieceWorkRow(BaseModel):
     job_rate_id: int | None = None
     item_name: str
     operation_name: str
+    short_name: str = ""
     rate_per_piece: MoneyDecimal = Decimal("0.00")
     quantity: MoneyDecimal = Decimal("0.00")
     amount: MoneyDecimal = Decimal("0.00")
@@ -837,6 +883,9 @@ class DailyAttendanceEntryResponse(BaseModel):
     empname: str
     salarytype: str = "FIXED"
     rate: MoneyDecimal = Decimal("0.00")
+    overtime_enabled: bool = False
+    contract_enabled: bool = False
+    allowed_job_rate_ids: list[int] = []
     att_date: date
     month_year: str
     status: str = "P"
@@ -858,6 +907,55 @@ class DailyAttendanceEntrySaveRequest(BaseModel):
     piece_items: list[PieceWorkRow] = []
 
 
+class PieceWorkMonthlyGridItem(BaseModel):
+    job_rate_id: int
+    item_id: int | None = None
+    item_name: str
+    operation_name: str
+    short_name: str = ""
+    rate_per_piece: MoneyDecimal = Decimal("0.00")
+    days: dict[str, MoneyDecimal] = {}
+    total_qty: MoneyDecimal = Decimal("0.00")
+
+
+class PieceWorkMonthlyGridResponse(BaseModel):
+    ldgno: int
+    uniqid: str
+    empname: str
+    salarytype: str = "FIXED"
+    overtime_enabled: bool = False
+    contract_enabled: bool = False
+    allowed_job_rate_ids: list[int] = []
+    month_year: str
+    year: int
+    month: int
+    days_in_month: int
+    day_headers: list[AttendanceDayMeta]
+    items: list[PieceWorkMonthlyGridItem]
+    day_totals: dict[str, MoneyDecimal] = {}
+    grand_total_qty: MoneyDecimal = Decimal("0.00")
+
+
+class PieceWorkMonthlyGridCell(BaseModel):
+    job_rate_id: int
+    work_date: date
+    quantity: MoneyDecimal = Decimal("0.00")
+
+
+class PieceWorkMonthlyGridSaveRequest(BaseModel):
+    uniqid: str
+    month_year: str
+    company_id: int | None = None
+    cells: list[PieceWorkMonthlyGridCell]
+
+
+class PieceWorkMonthlyGridSaveResponse(BaseModel):
+    uniqid: str
+    month_year: str
+    saved_count: int
+    grand_total_qty: MoneyDecimal = Decimal("0.00")
+
+
 class PushAttendanceToSalaryRequest(BaseModel):
     month_year: str
     payment_date: date | None = None
@@ -868,3 +966,63 @@ class PushAttendanceToSalaryRequest(BaseModel):
 class HealthResponse(BaseModel):
     status: str
     database: str
+
+
+class PayrollUserOut(BaseModel):
+    id: int
+    username: str
+    full_name: str = ""
+    is_admin: bool = False
+    is_active: bool = True
+    can_view: bool = True
+    can_modify: bool = False
+    can_delete: bool = False
+    can_view_salary: bool = False
+    can_view_rates: bool = False
+    allowed_modules: list[str] = []
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
+
+
+class LoginRequest(BaseModel):
+    username: str
+    password: str
+
+
+class LoginResponse(BaseModel):
+    token: str
+    user: PayrollUserOut
+
+
+class ChangeCredentialsRequest(BaseModel):
+    current_password: str
+    new_username: str | None = None
+    new_password: str | None = None
+
+
+class PayrollUserCreateRequest(BaseModel):
+    username: str
+    password: str
+    full_name: str = ""
+    is_admin: bool = False
+    is_active: bool = True
+    can_view: bool = True
+    can_modify: bool = False
+    can_delete: bool = False
+    can_view_salary: bool = False
+    can_view_rates: bool = False
+    allowed_modules: list[str] = ["employee_details"]
+
+
+class PayrollUserUpdateRequest(BaseModel):
+    username: str | None = None
+    password: str | None = None
+    full_name: str = ""
+    is_admin: bool = False
+    is_active: bool = True
+    can_view: bool = True
+    can_modify: bool = False
+    can_delete: bool = False
+    can_view_salary: bool = False
+    can_view_rates: bool = False
+    allowed_modules: list[str] = ["employee_details"]

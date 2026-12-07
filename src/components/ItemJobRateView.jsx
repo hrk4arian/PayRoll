@@ -9,8 +9,16 @@ import {
   updateItem,
   updateJobRate,
 } from '../api/payrollApi';
+import { toTitleCaseLabel } from '../utils/textFormat';
+import {
+  KEYBOARD_HIGHLIGHT_ROW_CLASS,
+  useKeyboardListNavigation,
+} from '../hooks/useKeyboardListNavigation';
 
-export default function ItemJobRateView() {
+export default function ItemJobRateView({ currentUser = null }) {
+  const canModify = currentUser ? Boolean(currentUser.is_admin || currentUser.can_modify) : true;
+  const canDelete = currentUser ? Boolean(currentUser.is_admin || currentUser.can_delete) : true;
+  const canViewRates = currentUser ? Boolean(currentUser.is_admin || currentUser.can_view_rates) : true;
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -25,6 +33,7 @@ export default function ItemJobRateView() {
   const [rateForm, setRateForm] = useState({
     id: null,
     operation_name: '',
+    short_name: '',
     rate_per_piece: '0.00',
   });
   const [savingRate, setSavingRate] = useState(false);
@@ -56,6 +65,18 @@ export default function ItemJobRateView() {
 
   const selectedItem = items.find((i) => i.id === selectedItemId) || null;
 
+  const itemListNav = useKeyboardListNavigation({
+    itemsCount: items.length,
+    onIndexChange: (idx) => {
+      const it = items[idx];
+      if (it) setSelectedItemId(it.id);
+    },
+  });
+
+  const opListNav = useKeyboardListNavigation({
+    itemsCount: (selectedItem?.operations || []).length,
+  });
+
   const handleSaveItem = async (e) => {
     e.preventDefault();
     if (!itemForm.item_name.trim() || savingItem) return;
@@ -64,16 +85,17 @@ export default function ItemJobRateView() {
     setSuccess('');
     try {
       let saved;
+      const formattedItemName = toTitleCaseLabel(itemForm.item_name);
       if (itemForm.id) {
         saved = await updateItem(itemForm.id, {
-          item_name: itemForm.item_name.trim(),
+          item_name: formattedItemName,
           description: itemForm.description.trim(),
           is_active: true,
         });
         setSuccess(`Updated item "${saved.item_name}".`);
       } else {
         saved = await createItem({
-          item_name: itemForm.item_name.trim(),
+          item_name: formattedItemName,
           description: itemForm.description.trim(),
           is_active: true,
         });
@@ -107,24 +129,27 @@ export default function ItemJobRateView() {
     setError('');
     setSuccess('');
     try {
+      const formattedOpName = toTitleCaseLabel(rateForm.operation_name);
       if (rateForm.id) {
         await updateJobRate(rateForm.id, {
           item_id: selectedItem.id,
-          operation_name: rateForm.operation_name.trim(),
+          operation_name: formattedOpName,
+          short_name: (rateForm.short_name || '').trim(),
           rate_per_piece: Number(rateForm.rate_per_piece) || 0,
           is_active: true,
         });
-        setSuccess(`Updated operation "${rateForm.operation_name}".`);
+        setSuccess(`Updated operation "${formattedOpName}".`);
       } else {
-        await createJobRate({
+        const created = await createJobRate({
           item_id: selectedItem.id,
-          operation_name: rateForm.operation_name.trim(),
+          operation_name: formattedOpName,
+          short_name: (rateForm.short_name || '').trim(),
           rate_per_piece: Number(rateForm.rate_per_piece) || 0,
           is_active: true,
         });
-        setSuccess(`Added operation "${rateForm.operation_name}".`);
+        setSuccess(`Added operation "${created.operation_name}".`);
       }
-      setRateForm({ id: null, operation_name: '', rate_per_piece: '0.00' });
+      setRateForm({ id: null, operation_name: '', short_name: '', rate_per_piece: '0.00' });
       await loadItems(selectedItem.id);
     } catch (err) {
       setError(err.message || 'Failed to save job rate.');
@@ -220,7 +245,11 @@ export default function ItemJobRateView() {
             </div>
           </form>
 
-          <div className="divide-y divide-slate-100 max-h-[420px] overflow-y-auto">
+          <div
+            tabIndex={0}
+            onKeyDown={itemListNav.handleContainerKeyDown}
+            className="divide-y divide-slate-100 max-h-[420px] overflow-y-auto modern-scroll focus:outline-none"
+          >
             {loading && items.length === 0 ? (
               <div className="p-6 text-center text-xs text-slate-500">Loading items…</div>
             ) : items.length === 0 ? (
@@ -228,14 +257,23 @@ export default function ItemJobRateView() {
                 No items defined yet. Add an item above.
               </div>
             ) : (
-              items.map((item) => {
+              items.map((item, idx) => {
                 const isSel = item.id === selectedItemId;
+                const isKeyActive = itemListNav.activeIndex === idx;
                 return (
                   <div
                     key={item.id}
-                    onClick={() => setSelectedItemId(item.id)}
+                    ref={itemListNav.registerRowRef(idx)}
+                    onClick={() => {
+                      itemListNav.setActiveIndex(idx);
+                      setSelectedItemId(item.id);
+                    }}
                     className={`px-4 py-3 flex items-center justify-between gap-2 cursor-pointer transition ${
-                      isSel ? 'bg-indigo-50 border-l-4 border-l-indigo-600' : 'hover:bg-slate-50'
+                      isSel
+                        ? 'bg-indigo-50 border-l-4 border-l-indigo-600'
+                        : isKeyActive
+                          ? KEYBOARD_HIGHLIGHT_ROW_CLASS
+                          : 'hover:bg-slate-50'
                     }`}
                   >
                     <div className="min-w-0">
@@ -319,6 +357,21 @@ export default function ItemJobRateView() {
                 </div>
                 <div className="w-36">
                   <label className="block font-medium text-slate-700 mb-1">
+                    Short Name
+                  </label>
+                  <input
+                    type="text"
+                    aria-label="Short Name"
+                    value={rateForm.short_name}
+                    onChange={(e) =>
+                      setRateForm((p) => ({ ...p, short_name: e.target.value }))
+                    }
+                    placeholder="e.g., 3cylgr"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
+                  />
+                </div>
+                <div className="w-36">
+                  <label className="block font-medium text-slate-700 mb-1">
                     Rate / Piece (Rs.) *
                   </label>
                   <input
@@ -345,7 +398,7 @@ export default function ItemJobRateView() {
                   <button
                     type="button"
                     onClick={() =>
-                      setRateForm({ id: null, operation_name: '', rate_per_piece: '0.00' })
+                      setRateForm({ id: null, operation_name: '', short_name: '', rate_per_piece: '0.00' })
                     }
                     className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 cursor-pointer"
                   >
@@ -354,10 +407,16 @@ export default function ItemJobRateView() {
                 )}
               </form>
 
+              <div
+                tabIndex={0}
+                onKeyDown={opListNav.handleContainerKeyDown}
+                className="overflow-x-auto max-h-[460px] overflow-y-auto modern-scroll focus:outline-none"
+              >
               <table className="w-full text-left border-collapse text-xs">
                 <thead className="bg-slate-100 border-b border-slate-200 text-slate-700">
                   <tr>
                     <th className="px-4 py-2.5 font-semibold">Operation Name</th>
+                    <th className="px-4 py-2.5 font-semibold">Short Name</th>
                     <th className="px-4 py-2.5 font-semibold text-right">Rate / Piece (Rs.)</th>
                     <th className="px-4 py-2.5 font-semibold text-right">Actions</th>
                   </tr>
@@ -365,41 +424,56 @@ export default function ItemJobRateView() {
                 <tbody className="divide-y divide-slate-100">
                   {(selectedItem.operations || []).length === 0 ? (
                     <tr>
-                      <td colSpan={3} className="px-4 py-8 text-center text-slate-500">
+                      <td colSpan={4} className="px-4 py-8 text-center text-slate-500">
                         No operations added for {selectedItem.item_name} yet.
                       </td>
                     </tr>
                   ) : (
-                    selectedItem.operations.map((op) => (
-                      <tr key={op.id} className="hover:bg-slate-50">
+                    selectedItem.operations.map((op, opIdx) => (
+                      <tr
+                        key={op.id}
+                        ref={opListNav.registerRowRef(opIdx)}
+                        onClick={() => opListNav.focusIndex(opIdx, false)}
+                        className={`cursor-pointer transition-colors ${
+                          opListNav.activeIndex === opIdx ? KEYBOARD_HIGHLIGHT_ROW_CLASS : 'hover:bg-slate-50'
+                        }`}
+                      >
                         <td className="px-4 py-2.5 font-medium text-slate-900">
                           {op.operation_name}
                         </td>
+                        <td className="px-4 py-2.5 font-mono text-indigo-700">
+                          {op.short_name || '—'}
+                        </td>
                         <td className="px-4 py-2.5 text-right tabular-nums font-semibold text-slate-900">
-                          {Number(op.rate_per_piece).toFixed(2)}
+                          {canViewRates ? Number(op.rate_per_piece).toFixed(2) : '—'}
                         </td>
                         <td className="px-4 py-2.5 text-right whitespace-nowrap">
                           <div className="inline-flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setRateForm({
-                                  id: op.id,
-                                  operation_name: op.operation_name,
-                                  rate_per_piece: Number(op.rate_per_piece).toFixed(2),
-                                })
-                              }
-                              className="rounded border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
-                            >
-                              Edit
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteRate(op)}
-                              className="rounded border border-rose-200 bg-rose-50 px-2 py-1 text-[11px] font-medium text-rose-700 hover:bg-rose-100 cursor-pointer"
-                            >
-                              Delete
-                            </button>
+                            {canModify && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setRateForm({
+                                    id: op.id,
+                                    operation_name: op.operation_name,
+                                    short_name: op.short_name || '',
+                                    rate_per_piece: Number(op.rate_per_piece).toFixed(2),
+                                  })
+                                }
+                                className="rounded border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
+                              >
+                                Edit
+                              </button>
+                            )}
+                            {canDelete && (
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteRate(op)}
+                                className="rounded border border-rose-200 bg-rose-50 px-2 py-1 text-[11px] font-medium text-rose-700 hover:bg-rose-100 cursor-pointer"
+                              >
+                                Delete
+                              </button>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -407,6 +481,7 @@ export default function ItemJobRateView() {
                   )}
                 </tbody>
               </table>
+              </div>
             </>
           )}
         </div>

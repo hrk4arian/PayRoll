@@ -1,5 +1,8 @@
-import { useState } from 'react';
 import { Printer } from 'lucide-react';
+import {
+  KEYBOARD_HIGHLIGHT_ROW_CLASS,
+  useKeyboardListNavigation,
+} from '../hooks/useKeyboardListNavigation';
 
 const COLUMNS = [
   { key: 'emth', label: 'Month', align: 'left', width: 'min-w-[88px]', format: 'text' },
@@ -60,11 +63,15 @@ function formatCell(val, fmt) {
 }
 
 export default function PayrollHistoryGrid({ rows = [], loading = false, onPrintSlip = null }) {
-  const [selectedIdx, setSelectedIdx] = useState(0);
+  const nav = useKeyboardListNavigation({ itemsCount: rows.length, initialIndex: 0 });
 
   return (
     <div className="rounded-lg border border-slate-200 bg-white overflow-hidden">
-      <div className="overflow-auto max-h-[340px] modern-scroll">
+      <div
+        tabIndex={0}
+        onKeyDown={nav.handleContainerKeyDown}
+        className="overflow-auto max-h-[340px] modern-scroll focus:outline-none"
+      >
         <table className="w-max min-w-full border-collapse text-xs">
           <thead className="sticky top-0 z-10 bg-slate-100 border-b border-slate-200">
             <tr>
@@ -100,13 +107,14 @@ export default function PayrollHistoryGrid({ rows = [], loading = false, onPrint
               </tr>
             ) : (
               rows.map((row, idx) => {
-                const isSelected = idx === selectedIdx;
+                const isSelected = idx === nav.activeIndex;
                 return (
                   <tr
                     key={`${row.eldg}-${row.emth}-${idx}`}
-                    onClick={() => setSelectedIdx(idx)}
+                    ref={nav.registerRowRef(idx)}
+                    onClick={() => nav.focusIndex(idx, false)}
                     className={`cursor-pointer transition-colors ${
-                      isSelected ? 'bg-indigo-50/90 text-indigo-950' : 'hover:bg-slate-50 text-slate-700'
+                      isSelected ? KEYBOARD_HIGHLIGHT_ROW_CLASS : 'hover:bg-slate-50 text-slate-700'
                     }`}
                   >
                     {COLUMNS.map((col) => (
