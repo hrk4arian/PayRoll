@@ -66,6 +66,7 @@ import {
 import AttachmentPreviewModal from './components/AttachmentPreviewModal';
 import ChangeCredentialsModal from './components/ChangeCredentialsModal';
 import CompanyProfileModal from './components/CompanyProfileModal';
+import ContractItemsModal from './components/ContractItemsModal';
 import DailyAttendanceView from './components/DailyAttendanceView';
 import DateMaskInput, { isoToDisplayDate } from './components/DateMaskInput';
 import EpfForm19Modal from './components/EpfForm19Modal';
@@ -223,6 +224,7 @@ function createEmptyForm(stdLoan = 300, uniqid = '') {
     overtime_enabled: false,
     contract_enabled: false,
     allowed_job_rate_ids: [],
+    allowed_job_rates: [],
   };
 }
 
@@ -287,6 +289,7 @@ function employeeToForm(emp) {
     overtime_enabled: Boolean(emp.overtime_enabled),
     contract_enabled: Boolean(emp.contract_enabled),
     allowed_job_rate_ids: Array.isArray(emp.allowed_job_rate_ids) ? emp.allowed_job_rate_ids : [],
+    allowed_job_rates: Array.isArray(emp.allowed_job_rates) ? emp.allowed_job_rates : [],
   };
 }
 
@@ -440,6 +443,12 @@ export default function App() {
   }, []);
 
   // Dashboard sidebar & section navigation (collapsed by default on mobile < 768px)
+  const [contractModalOpen, setContractModalOpen] = useState(false);
+  const activeFyLabel = useMemo(() => {
+    const now = new Date();
+    const fyStart = now.getMonth() + 1 >= 4 ? now.getFullYear() : now.getFullYear() - 1;
+    return `FY ${fyStart}–${String(fyStart + 1).slice(-2)}`;
+  }, []);
   const [sidebarOpen, setSidebarOpen] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 768 : true
   );
@@ -1129,6 +1138,7 @@ export default function App() {
       overtime_enabled: Boolean(form.overtime_enabled),
       contract_enabled: Boolean(form.contract_enabled),
       allowed_job_rate_ids: Array.isArray(form.allowed_job_rate_ids) ? form.allowed_job_rate_ids : [],
+      allowed_job_rates: Array.isArray(form.allowed_job_rates) ? form.allowed_job_rates : [],
     };
 
     setSaving(true);
@@ -1515,7 +1525,7 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-100 text-slate-900 flex flex-col">
+    <div className="h-screen overflow-hidden bg-slate-100 text-slate-900 flex flex-col">
       {/* Hidden shared PDF input for Salary Register import */}
       <input
         ref={salaryPdfInputRef}
@@ -1526,7 +1536,7 @@ export default function App() {
       />
 
       {/* Top Application Bar */}
-      <header className="bg-white border-b border-slate-200 px-4 sm:px-5 py-2.5 grid grid-cols-1 md:grid-cols-[auto_1fr_auto] items-center gap-3 shadow-xs print:hidden">
+      <header className="shrink-0 bg-white border-b border-slate-200 px-4 sm:px-5 py-2.5 grid grid-cols-1 md:grid-cols-[auto_1fr_auto] items-center gap-3 shadow-xs print:hidden">
         {/* Left: Sidebar Toggle + Compact App Title */}
         <div className="flex items-center gap-2.5">
           <button
@@ -1551,11 +1561,14 @@ export default function App() {
           </div>
         </div>
 
-        {/* Center: Larger Active Company Name + Switcher */}
+        {/* Center: Larger Active Company Name + Active FY + Switcher */}
         <div className="flex flex-col items-center justify-center text-center min-w-0">
           <div className="flex flex-wrap items-center justify-center gap-2">
             <span className="text-lg sm:text-xl font-bold tracking-tight text-slate-900 truncate max-w-[460px]">
               {activeCompany?.company_name || 'No Active Company'}
+            </span>
+            <span className="inline-flex items-center rounded-md bg-indigo-50 border border-indigo-200 px-2 py-0.5 text-xs font-bold text-indigo-700 whitespace-nowrap">
+              {activeFyLabel}
             </span>
             <select
               id="active-company-select"
@@ -1589,11 +1602,8 @@ export default function App() {
           </div>
         </div>
 
-        {/* Right: Standard Workdays, Company Profile, User Rights, Credentials & Logout */}
-        <div className="flex items-center justify-end gap-2 text-xs text-slate-500 flex-wrap">
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-100 px-3 py-1 font-medium text-slate-700 border border-slate-200 whitespace-nowrap">
-            Standard Workdays: <strong className="text-slate-900">{workdays}</strong>
-          </span>
+        {/* Right: Company Profile Settings */}
+        <div className="flex items-center justify-end gap-2 text-xs text-slate-500">
           {canModify && (
             <button
               type="button"
@@ -1605,47 +1615,11 @@ export default function App() {
               <Settings className="w-4 h-4" />
             </button>
           )}
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-indigo-50 px-2.5 py-1 font-medium text-indigo-800 border border-indigo-200 whitespace-nowrap">
-            <User className="w-3.5 h-3.5" />
-            <span>{currentUser.username}</span>
-            <span className="rounded bg-indigo-600 px-1.5 py-0.5 text-[10px] font-bold text-white uppercase">
-              {isAdmin ? 'Admin' : 'User'}
-            </span>
-          </span>
-          {isAdmin && (
-            <button
-              type="button"
-              onClick={() => setUserMgmtOpen(true)}
-              title="Manage Users & Rights"
-              className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1.5 font-semibold text-indigo-700 hover:bg-indigo-100 transition cursor-pointer"
-            >
-              <UserCog className="w-3.5 h-3.5" />
-              User Rights
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={() => setChangeCredsOpen(true)}
-            title="Change Username / Password"
-            className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-semibold text-slate-700 hover:bg-slate-50 transition cursor-pointer"
-          >
-            <KeyRound className="w-3.5 h-3.5" />
-            Credentials
-          </button>
-          <button
-            type="button"
-            onClick={handleLogout}
-            title="Sign Out"
-            className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 font-semibold text-rose-700 hover:bg-rose-100 transition cursor-pointer"
-          >
-            <LogOut className="w-3.5 h-3.5" />
-            Logout
-          </button>
         </div>
       </header>
 
-      {/* Main Layout: Left Navigation Sidebar + Workspace */}
-      <div className="flex-1 flex min-h-0">
+      {/* Main Layout: Fixed Left Navigation Sidebar + Scrollable Workspace */}
+      <div className="flex-1 flex min-h-0 overflow-hidden">
         {sidebarOpen && (
           <nav
             aria-label="Payroll Dashboard Navigation"
@@ -1654,8 +1628,9 @@ export default function App() {
                 setSidebarOpen(false);
               }
             }}
-            className="w-60 shrink-0 bg-white border-r border-slate-200 p-3 space-y-4 print:hidden"
+            className="w-60 shrink-0 bg-white border-r border-slate-200 p-3 flex flex-col justify-between gap-4 overflow-y-auto modern-scroll print:hidden"
           >
+            <div className="space-y-4">
             <div>
               <div className="px-2.5 py-1.5 flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-slate-400">
                 <LayoutDashboard className="w-3.5 h-3.5" />
@@ -1762,10 +1737,55 @@ export default function App() {
                 </div>
               </div>
             )}
+            </div>
+
+            {/* Bottom-Left User & Admin Controls */}
+            <div className="mt-auto pt-3 border-t border-slate-200 space-y-2 text-xs text-slate-600">
+              <div className="flex items-center justify-between gap-2 px-1">
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-indigo-50 px-2.5 py-1 font-medium text-indigo-800 border border-indigo-200 whitespace-nowrap">
+                  <User className="w-3.5 h-3.5" />
+                  <span>{currentUser.username}</span>
+                  <span className="rounded bg-indigo-600 px-1.5 py-0.5 text-[10px] font-bold text-white uppercase">
+                    {isAdmin ? 'Admin' : 'User'}
+                  </span>
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {isAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => setUserMgmtOpen(true)}
+                    title="Manage Users & Rights"
+                    className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 font-semibold text-indigo-700 hover:bg-indigo-100 transition cursor-pointer"
+                  >
+                    <UserCog className="w-3.5 h-3.5" />
+                    User Rights
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setChangeCredsOpen(true)}
+                  title="Change Username / Password"
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 font-semibold text-slate-700 hover:bg-slate-50 transition cursor-pointer"
+                >
+                  <KeyRound className="w-3.5 h-3.5" />
+                  Credentials
+                </button>
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  title="Sign Out"
+                  className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 font-semibold text-rose-700 hover:bg-rose-100 transition cursor-pointer"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  Logout
+                </button>
+              </div>
+            </div>
           </nav>
         )}
 
-        <div className="flex-1 min-w-0">
+        <div className="flex-1 min-w-0 min-h-0 overflow-y-auto modern-scroll">
           {activeSection === 'items' ? (
             <div className="w-full max-w-none px-2 sm:px-3 py-3">
               <ItemJobRateView currentUser={currentUser} />
@@ -3221,79 +3241,25 @@ export default function App() {
                           />
                           Enable Contract
                         </label>
+                        {(hasSelected || mode === 'add') && (
+                          <button
+                            type="button"
+                            disabled={isFormLocked || !canModify}
+                            title={
+                              isFormLocked
+                                ? 'Click Edit to modify Contract Items'
+                                : 'Manage assigned Contract Items & Rates'
+                            }
+                            onClick={() => {
+                              if (!isFormLocked && canModify) setContractModalOpen(true);
+                            }}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-indigo-50"
+                          >
+                            <Wrench className="w-3.5 h-3.5" />
+                            Contract Items ({(form.allowed_job_rate_ids || []).length} selected)
+                          </button>
+                        )}
                       </div>
-
-                      {form.contract_enabled && (
-                        <div className="sm:col-span-2 md:col-span-4 rounded-lg border border-indigo-200 bg-indigo-50/40 p-3.5 space-y-2">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="text-xs font-semibold text-indigo-950">
-                              Allowed Items &amp; Job Rates ({(form.allowed_job_rate_ids || []).length} selected)
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => fetchItems().then(setItemsCatalog).catch(() => {})}
-                              className="text-[11px] font-medium text-indigo-700 hover:underline cursor-pointer"
-                            >
-                              Refresh Rates
-                            </button>
-                          </div>
-                          {itemsCatalog.length === 0 ? (
-                            <div className="text-xs text-slate-500">
-                              No items/job rates defined yet. Create them in Item &amp; Job Rates.
-                            </div>
-                          ) : (
-                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 max-h-48 overflow-y-auto pr-1">
-                              {itemsCatalog.flatMap((it) =>
-                                (it.operations || []).map((op) => {
-                                  const checked = (form.allowed_job_rate_ids || []).includes(op.id);
-                                  return (
-                                    <label
-                                      key={op.id}
-                                      className={`flex items-start gap-2 rounded-md border px-2.5 py-1.5 text-xs cursor-pointer ${
-                                        checked
-                                          ? 'border-indigo-400 bg-white text-slate-900'
-                                          : 'border-slate-200 bg-white/70 text-slate-700'
-                                      } ${isFormLocked ? 'opacity-60 cursor-not-allowed' : ''}`}
-                                    >
-                                      <input
-                                        type="checkbox"
-                                        disabled={isFormLocked}
-                                        checked={checked}
-                                        onChange={(e) => {
-                                          const isChecked = e.target.checked;
-                                          setForm((prev) => {
-                                            const cur = Array.isArray(prev.allowed_job_rate_ids)
-                                              ? prev.allowed_job_rate_ids
-                                              : [];
-                                            return {
-                                              ...prev,
-                                              allowed_job_rate_ids: isChecked
-                                                ? Array.from(new Set([...cur, op.id]))
-                                                : cur.filter((id) => id !== op.id),
-                                            };
-                                          });
-                                        }}
-                                        className="mt-0.5 w-3.5 h-3.5 rounded border-slate-300 text-indigo-600"
-                                      />
-                                      <span className="leading-tight">
-                                        <span className="font-semibold">{it.item_name}</span> — {op.operation_name}
-                                        {op.short_name ? (
-                                          <span className="ml-1 rounded bg-slate-100 px-1 py-0.5 font-mono text-[10px] text-indigo-700">
-                                            {op.short_name}
-                                          </span>
-                                        ) : null}
-                                        <span className="block text-[11px] text-slate-500">
-                                          Rs. {Number(op.rate_per_piece).toFixed(2)} / pc
-                                        </span>
-                                      </span>
-                                    </label>
-                                  );
-                                })
-                              )}
-                            </div>
-                          )}
-                        </div>
-                      )}
 
                       <div className="sm:col-span-2 md:col-span-4">
                         <label
@@ -3938,6 +3904,48 @@ export default function App() {
         </div>
       </div>
 
+      {/* Compact Bottom-Left User & Admin Controls Fallback When Sidebar Collapsed */}
+      {!sidebarOpen && (
+        <footer className="shrink-0 bg-white border-t border-slate-200 px-3 py-2 flex flex-wrap items-center justify-start gap-2 text-xs text-slate-600 print:hidden">
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-indigo-50 px-2.5 py-1 font-medium text-indigo-800 border border-indigo-200 whitespace-nowrap">
+            <User className="w-3.5 h-3.5" />
+            <span>{currentUser.username}</span>
+            <span className="rounded bg-indigo-600 px-1.5 py-0.5 text-[10px] font-bold text-white uppercase">
+              {isAdmin ? 'Admin' : 'User'}
+            </span>
+          </span>
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => setUserMgmtOpen(true)}
+              title="Manage Users & Rights"
+              className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 font-semibold text-indigo-700 hover:bg-indigo-100 transition cursor-pointer"
+            >
+              <UserCog className="w-3.5 h-3.5" />
+              User Rights
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setChangeCredsOpen(true)}
+            title="Change Username / Password"
+            className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 font-semibold text-slate-700 hover:bg-slate-50 transition cursor-pointer"
+          >
+            <KeyRound className="w-3.5 h-3.5" />
+            Credentials
+          </button>
+          <button
+            type="button"
+            onClick={handleLogout}
+            title="Sign Out"
+            className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 font-semibold text-rose-700 hover:bg-rose-100 transition cursor-pointer"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            Logout
+          </button>
+        </footer>
+      )}
+
       {/* EPF Form No. 19 Modal */}
       <EpfForm19Modal
         open={pfModal.open}
@@ -4119,6 +4127,40 @@ export default function App() {
         open={userMgmtOpen}
         currentUser={currentUser}
         onClose={() => setUserMgmtOpen(false)}
+      />
+
+      {/* Reorderable Contract Items Modal */}
+      <ContractItemsModal
+        open={contractModalOpen}
+        employeeName={form.empname}
+        uniqid={form.uniqid}
+        itemsCatalog={itemsCatalog}
+        initialSelectedIds={form.allowed_job_rate_ids || []}
+        initialSelectedRates={form.allowed_job_rates || []}
+        canModify={!isFormLocked && canModify}
+        canViewRates={canViewRates}
+        isAddMode={mode === 'add'}
+        onRefreshRates={() => fetchItems().then(setItemsCatalog).catch(() => {})}
+        onSaved={(nextIds, nextContractEnabled, nextRates) => {
+          setForm((prev) => {
+            const updated = {
+              ...prev,
+              allowed_job_rate_ids: nextIds,
+              allowed_job_rates: Array.isArray(nextRates) ? nextRates : prev.allowed_job_rates,
+              contract_enabled: nextContractEnabled,
+            };
+            if (mode === 'view') {
+              setInitialSnapshot(JSON.stringify(updated));
+            }
+            return updated;
+          });
+          if (mode !== 'add') {
+            showSuccess(
+              `Saved ${nextIds.length} contract item(s) for ${form.empname || form.uniqid}.`
+            );
+          }
+        }}
+        onClose={() => setContractModalOpen(false)}
       />
     </div>
   );

@@ -206,11 +206,20 @@ export default function DailyAttendanceView({
   const [savingPieceGrid, setSavingPieceGrid] = useState(false);
   const [dirtyPieceCells, setDirtyPieceCells] = useState({});
   const pieceInputRefs = useRef({});
+  const pieceRowRefs = useRef({});
   const [activePieceGridRow, setActivePieceGridRow] = useState(-1);
 
   // Keyboard highlight & scroll refs for Attendance Grid View
   const gridCellRefs = useRef({});
   const [activeGridDayIdx, setActiveGridDayIdx] = useState(-1);
+  const [openDayMenu, setOpenDayMenu] = useState(null);
+
+  useEffect(() => {
+    if (openDayMenu === null) return;
+    const close = () => setOpenDayMenu(null);
+    document.addEventListener('click', close);
+    return () => document.removeEventListener('click', close);
+  }, [openDayMenu]);
 
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
@@ -708,12 +717,37 @@ export default function DailyAttendanceView({
     } else {
       return;
     }
+    const rowEl = pieceRowRefs.current[nextR];
+    if (rowEl) {
+      rowEl.scrollIntoView?.({ behavior: 'auto', block: 'nearest', inline: 'nearest' });
+    }
     const target = pieceInputRefs.current[`${nextR}::${nextD}`];
     if (target) {
       setActivePieceGridRow(nextR);
-      target.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+      target.scrollIntoView?.({ behavior: 'auto', block: 'nearest', inline: 'nearest' });
       target.focus();
       target.select?.();
+    }
+  };
+
+  const handlePieceContainerKeyDown = (e) => {
+    const totalRows = pieceGrid?.items?.length || 0;
+    if (totalRows <= 0) return;
+    if ((e.target?.tagName || '').toLowerCase() === 'input') return;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      const nextR =
+        e.key === 'ArrowDown'
+          ? activePieceGridRow < 0
+            ? 0
+            : Math.min(totalRows - 1, activePieceGridRow + 1)
+          : Math.max(0, activePieceGridRow <= 0 ? 0 : activePieceGridRow - 1);
+      setActivePieceGridRow(nextR);
+      pieceRowRefs.current[nextR]?.scrollIntoView?.({
+        behavior: 'auto',
+        block: 'nearest',
+        inline: 'nearest',
+      });
     }
   };
 
@@ -944,56 +978,31 @@ export default function DailyAttendanceView({
   };
 
   return (
-    <div className="space-y-3">
-      {/* Top Sticky Toolbar & Main Tabs */}
-      <div className="sticky top-0 z-30 bg-white/95 backdrop-blur-xs rounded-xl border border-slate-200 px-3 sm:px-5 py-3 shadow-xs flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+    <div className="flex flex-col space-y-2.5 min-h-[calc(100vh-115px)]">
+      {/* Top Sticky Toolbar (Pinned Across All Sub-Views) */}
+      <div className="sticky top-0 z-30 bg-white/95 backdrop-blur-xs rounded-xl border border-slate-200 px-3 sm:px-5 py-2.5 shadow-xs flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2.5 min-w-0">
           <Calendar className="w-5 h-5 text-indigo-600 shrink-0" />
-          <div className="min-w-0">
-            <h2 className="text-sm sm:text-base font-bold text-slate-900 truncate">
-              Daily Attendance &amp; Piece-Rate Entry
-            </h2>
-            <p className="text-[11px] sm:text-xs text-slate-500 truncate">
-              {activeCompany?.company_name ? `${activeCompany.company_name} • ` : ''}
-              Wednesdays auto-marked as Weekly Holiday (WO)
-            </p>
-            <div className="mt-1 inline-flex flex-wrap items-center gap-1.5 rounded-md bg-slate-100 border border-slate-200 px-2 py-0.5 text-[10px] text-slate-600">
-              <span className="font-semibold text-slate-700">Keys:</span>
-              <span>↑/↓/←/→ Move &amp; highlight/scroll</span>
-              <span>•</span>
-              <span>Enter Cycle / next row</span>
-              <span>•</span>
-              <span>Tab Next cell</span>
-            </div>
-          </div>
+          <h2 className="text-sm sm:text-base font-bold text-slate-900 whitespace-nowrap">
+            Daily Attendance
+          </h2>
+          {subView === 'single' && (
+            <button
+              type="button"
+              onClick={() =>
+                setSubView(previousAttendanceTab === 'ot_contract' ? 'ot_contract' : 'matrix')
+              }
+              className="ml-2 inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer whitespace-nowrap"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              {previousAttendanceTab === 'ot_contract'
+                ? 'Back to Overtime & Contract'
+                : 'Back to Grid View'}
+            </button>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2 text-xs">
-          <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5 overflow-x-auto max-w-full">
-            <button
-              type="button"
-              onClick={() => setSubView('matrix')}
-              className={`px-3 py-1.5 rounded-md font-semibold cursor-pointer transition whitespace-nowrap ${
-                subView === 'matrix'
-                  ? 'bg-white text-indigo-700 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              Grid View
-            </button>
-            <button
-              type="button"
-              onClick={() => setSubView('ot_contract')}
-              className={`px-3 py-1.5 rounded-md font-semibold cursor-pointer transition whitespace-nowrap ${
-                subView === 'ot_contract'
-                  ? 'bg-white text-indigo-700 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              Overtime &amp; Contract
-            </button>
-          </div>
-
           <div className="inline-flex items-center rounded-lg border border-slate-300 bg-white overflow-hidden">
             <button
               type="button"
@@ -1022,9 +1031,6 @@ export default function DailyAttendanceView({
                 </option>
               ))}
             </select>
-            <span className="px-2 py-1 text-[11px] font-semibold text-indigo-700 bg-indigo-50 border-l border-slate-200 whitespace-nowrap">
-              {monthYear}
-            </span>
             <button
               type="button"
               aria-label="Next Financial Year"
@@ -1038,14 +1044,6 @@ export default function DailyAttendanceView({
 
           {subView === 'matrix' && (
             <>
-              <button
-                type="button"
-                disabled={!canModify}
-                onClick={handleMarkWednesdaysWO}
-                className="rounded-lg border border-amber-300 bg-amber-50 px-2.5 sm:px-3 py-1.5 font-semibold text-amber-800 hover:bg-amber-100 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
-              >
-                Mark Wednesdays Holiday (WO)
-              </button>
               <button
                 type="button"
                 disabled={savingMatrix || !canModify}
@@ -1092,10 +1090,10 @@ export default function DailyAttendanceView({
 
       {/* VIEW 1: MONTHLY MATRIX GRID (1-31) */}
       {subView === 'matrix' && (
-        <div className="w-full max-w-none bg-white rounded-xl border border-slate-200 shadow-xs">
-          <div className="sticky top-[104px] lg:top-[64px] z-20 bg-slate-50 border-b border-slate-200 px-3 py-2 text-[11px] text-slate-600 flex flex-col md:flex-row md:items-center md:justify-between gap-2 rounded-t-xl">
+        <div className="flex-1 flex flex-col w-full max-w-none bg-white rounded-xl border border-slate-200 shadow-xs">
+          <div className="sticky top-[56px] z-20 bg-slate-50 border-b border-slate-200 px-3 py-2 text-[11px] text-slate-600 flex flex-col md:flex-row md:items-center md:justify-between gap-2 rounded-t-xl">
             <div className="flex flex-wrap items-center gap-2">
-              <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5">
+              <div className="inline-flex flex-wrap rounded-lg border border-slate-200 bg-slate-100 p-0.5">
                 {[
                   { id: 'fixed', label: `Fixed (${gridTabCounts.fixed})` },
                   { id: 'salary', label: `Salary (${gridTabCounts.salary})` },
@@ -1114,6 +1112,13 @@ export default function DailyAttendanceView({
                     {t.label}
                   </button>
                 ))}
+                <button
+                  type="button"
+                  onClick={() => setSubView('ot_contract')}
+                  className="px-2.5 py-1 rounded-md text-xs font-semibold cursor-pointer transition whitespace-nowrap text-slate-600 hover:text-slate-900"
+                >
+                  Overtime &amp; Contract
+                </button>
               </div>
               <div className="relative w-full sm:w-56">
                 <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
@@ -1143,65 +1148,82 @@ export default function DailyAttendanceView({
               )}
             </div>
             <span className="text-[11px] text-slate-500">
-              Tip: Click day header (<strong>1, 2, 3…</strong>) to fill/clear <strong>P</strong>. Click cell to cycle{' '}
+              Tip: Click any day header (<strong>1, 2, 3…</strong>) to set <strong>P/A/H/L/WO</strong>. Click cell to cycle{' '}
               <strong>"" → P → A → H → L → WO</strong>.
             </span>
           </div>
           <div
             tabIndex={0}
             onKeyDown={gridNav.handleContainerKeyDown}
-            className="overflow-x-auto overflow-y-auto max-h-[68vh] modern-scroll focus:outline-none"
+            className="overflow-auto h-[calc(100vh-250px)] sm:h-[calc(100vh-215px)] min-h-[360px] modern-scroll focus:outline-none"
           >
             {loadingMatrix && !matrix ? (
               <div className="p-10 text-center text-xs text-slate-500">Loading attendance matrix…</div>
             ) : !matrix ? null : (
               <table className="w-full border-collapse text-[11px]">
-                <thead className="sticky top-0 z-20 bg-slate-100 border-b border-slate-200">
+                <thead className="bg-slate-100 border-b border-slate-200">
                   <tr>
-                    <th className="sticky left-0 z-30 bg-slate-100 px-2.5 py-2 text-left font-semibold text-slate-700 border-r border-slate-200 min-w-[215px] w-56">
+                    <th className="sticky top-0 left-0 z-30 bg-slate-100 px-2.5 py-2 text-left font-semibold text-slate-700 border-r border-slate-200 min-w-[215px] w-56">
                       Employee
                     </th>
                     {matrix.day_headers.map((dh) => {
-                      const allP =
-                        matrix.employees.length > 0 &&
-                        matrix.employees.every((emp) => (emp.days[String(dh.day)] || '') === 'P');
+                      const isMenuOpen = openDayMenu === dh.day;
                       return (
                         <th
                           key={dh.day}
-                          onClick={() => handleToggleColumn(dh)}
-                          title={
-                            allP
-                              ? `Click to clear Day ${dh.day} (${dh.weekday})`
-                              : `Click to mark all Present (P) on ${dh.day} (${dh.weekday})`
-                          }
-                          className={`group relative px-0.5 py-1 text-center border-r border-slate-200 cursor-pointer select-none min-w-[26px] hover:bg-indigo-100 transition ${
-                            dh.is_wednesday ? 'bg-amber-100/80 text-amber-900' : 'text-slate-700'
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setOpenDayMenu((prev) => (prev === dh.day ? null : dh.day));
+                          }}
+                          title={`Click to set status for Day ${dh.day} (${dh.weekday})`}
+                          className={`sticky top-0 z-20 group relative px-0.5 py-1 text-center border-r border-slate-200 cursor-pointer select-none min-w-[26px] hover:bg-indigo-100 transition ${
+                            dh.is_wednesday ? 'bg-amber-100 text-amber-900' : 'bg-slate-100 text-slate-700'
                           }`}
                         >
-                          <button
-                            type="button"
-                            aria-label={`Clear day ${dh.day}`}
-                            title={`Clear Day ${dh.day}`}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleSetColumnStatus(dh, '');
-                            }}
-                            className="absolute top-0.5 right-0.5 w-3.5 h-3.5 rounded-full text-[9px] leading-none flex items-center justify-center text-slate-400 hover:bg-rose-100 hover:text-rose-700 opacity-70 group-hover:opacity-100 cursor-pointer"
-                          >
-                            ×
-                          </button>
-                          <div className="font-bold leading-tight pr-1">{dh.day}</div>
+                          <div className="font-bold leading-tight">{dh.day}</div>
                           <div className="text-[9px] font-medium leading-tight">{dh.weekday}</div>
+                          {isMenuOpen && (
+                            <div
+                              onClick={(e) => e.stopPropagation()}
+                              role="menu"
+                              aria-label={`Set Day ${dh.day} Status`}
+                              className="absolute left-1/2 -translate-x-1/2 top-full mt-0.5 z-50 w-20 rounded-lg border border-slate-200 bg-white shadow-lg py-1 text-[11px] font-semibold"
+                            >
+                              {['P', 'A', 'H', 'L', 'WO'].map((stCode) => (
+                                <button
+                                  key={stCode}
+                                  type="button"
+                                  onClick={() => {
+                                    handleSetColumnStatus(dh, stCode);
+                                    setOpenDayMenu(null);
+                                  }}
+                                  className="block w-full px-2.5 py-1 text-left text-slate-700 hover:bg-indigo-50 hover:text-indigo-700 cursor-pointer"
+                                >
+                                  {stCode}
+                                </button>
+                              ))}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  handleSetColumnStatus(dh, '');
+                                  setOpenDayMenu(null);
+                                }}
+                                className="block w-full px-2.5 py-1 text-left text-rose-600 hover:bg-rose-50 border-t border-slate-100 cursor-pointer"
+                              >
+                                Clear
+                              </button>
+                            </div>
+                          )}
                         </th>
                       );
                     })}
-                    <th className="px-2 py-2 text-center font-bold text-emerald-700 bg-emerald-50/60 whitespace-nowrap">P</th>
-                    <th className="px-2 py-2 text-center font-bold text-rose-700 bg-rose-50/60 whitespace-nowrap">A</th>
-                    <th className="px-2 py-2 text-center font-bold text-amber-700 bg-amber-50/60 whitespace-nowrap">H</th>
-                    <th className="px-2 py-2 text-center font-bold text-sky-700 bg-sky-50/60 whitespace-nowrap">L</th>
-                    <th className="px-2 py-2 text-center font-bold text-slate-700 bg-slate-100 whitespace-nowrap">WO</th>
-                    <th className="px-2 py-2 text-right font-semibold text-slate-700 whitespace-nowrap">OT</th>
-                    <th className="px-2 py-2 text-right font-semibold text-slate-700 whitespace-nowrap">Pieces Done</th>
+                    <th className="sticky top-0 z-20 px-2 py-2 text-center font-bold text-emerald-700 bg-emerald-50 whitespace-nowrap">P</th>
+                    <th className="sticky top-0 z-20 px-2 py-2 text-center font-bold text-rose-700 bg-rose-50 whitespace-nowrap">A</th>
+                    <th className="sticky top-0 z-20 px-2 py-2 text-center font-bold text-amber-700 bg-amber-50 whitespace-nowrap">H</th>
+                    <th className="sticky top-0 z-20 px-2 py-2 text-center font-bold text-sky-700 bg-sky-50 whitespace-nowrap">L</th>
+                    <th className="sticky top-0 z-20 px-2 py-2 text-center font-bold text-slate-700 bg-slate-100 whitespace-nowrap">WO</th>
+                    <th className="sticky top-0 z-20 px-2 py-2 text-right font-semibold text-slate-700 bg-slate-100 whitespace-nowrap">OT</th>
+                    <th className="sticky top-0 z-20 px-2 py-2 text-right font-semibold text-slate-700 bg-slate-100 whitespace-nowrap">Pieces Done</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 bg-white">
@@ -1220,6 +1242,7 @@ export default function DailyAttendanceView({
                       return (
                     <tr
                       key={emp.uniqid}
+                      data-row-index={rIdx}
                       ref={gridNav.registerRowRef(rIdx)}
                       onClick={() => gridNav.focusIndex(rIdx, false)}
                       className={`transition-colors ${
@@ -1327,10 +1350,36 @@ export default function DailyAttendanceView({
 
       {/* VIEW 1B: OVERTIME & CONTRACT FILTERED TAB */}
       {subView === 'ot_contract' && (
-        <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
-          <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5">
-              <div className="relative">
+        <div className="flex-1 flex flex-col bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+          <div className="px-3 sm:px-5 py-2.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <div className="inline-flex flex-wrap rounded-lg border border-slate-200 bg-slate-100 p-0.5">
+                {[
+                  { id: 'fixed', label: `Fixed (${gridTabCounts.fixed})` },
+                  { id: 'salary', label: `Salary (${gridTabCounts.salary})` },
+                  { id: 'daily_wages', label: `Daily Wages (${gridTabCounts.daily_wages})` },
+                ].map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => {
+                      setGridSubTab(t.id);
+                      setSubView('matrix');
+                    }}
+                    className="px-2.5 py-1 rounded-md text-xs font-semibold cursor-pointer transition whitespace-nowrap text-slate-600 hover:text-slate-900"
+                  >
+                    {t.label}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => setSubView('ot_contract')}
+                  className="px-2.5 py-1 rounded-md text-xs font-semibold cursor-pointer transition whitespace-nowrap bg-white text-indigo-700 shadow-xs"
+                >
+                  Overtime &amp; Contract
+                </button>
+              </div>
+              <div className="relative w-full sm:w-56">
                 <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
@@ -1338,10 +1387,10 @@ export default function DailyAttendanceView({
                   value={otSearch}
                   onChange={(e) => setOtSearch(e.target.value)}
                   placeholder="Search by employee name or EMP-..."
-                  className="w-full sm:w-64 rounded-lg border border-slate-300 bg-white pl-8 pr-3 py-1.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none"
+                  className="w-full rounded-lg border border-slate-300 bg-white pl-8 pr-3 py-1.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none"
                 />
               </div>
-              <span className="text-xs text-slate-500">
+              <span className="text-xs text-slate-500 whitespace-nowrap">
                 Showing {otContractEmployees.length} OT / Contract employee(s)
               </span>
             </div>
@@ -1451,41 +1500,15 @@ export default function DailyAttendanceView({
               e.preventDefault();
             }
           }}
-          className="bg-white rounded-xl border border-slate-200 shadow-xs p-5 space-y-5 text-xs"
+          className="bg-white rounded-xl border border-slate-200 shadow-xs p-4 sm:p-5 space-y-4 text-xs"
         >
-          <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-200">
-            <button
-              type="button"
-              onClick={() =>
-                setSubView(previousAttendanceTab === 'ot_contract' ? 'ot_contract' : 'matrix')
-              }
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              {previousAttendanceTab === 'ot_contract'
-                ? 'Back to Overtime & Contract'
-                : 'Back to Grid View'}
-            </button>
-            <div className="inline-flex items-center gap-2">
-              {isEntryReadOnly && (
-                <span className="rounded-full bg-slate-100 border border-slate-300 px-2.5 py-0.5 text-[11px] font-semibold text-slate-700">
-                  Overtime &amp; Contract are disabled in Employee Details — Read-Only
-                </span>
-              )}
-              {singleEntry?.overtime_enabled && (
-                <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-semibold text-amber-800">
-                  OT Enabled
-                </span>
-              )}
-              {singleEntry?.contract_enabled && (
-                <span className="rounded-full bg-indigo-100 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-800">
-                  Contract ({(singleEntry.allowed_job_rate_ids || []).length} assigned rate(s))
-                </span>
-              )}
+          {isEntryReadOnly && (
+            <div className="rounded-lg bg-slate-100 border border-slate-300 px-3 py-1.5 text-[11px] font-semibold text-slate-700 inline-block">
+              Overtime &amp; Contract are disabled in Employee Details — Read-Only
             </div>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4">
-            <div>
+          )}
+          <div className="flex flex-wrap items-end gap-3">
+            <div className="flex-1 min-w-[200px]">
               <label className="block font-medium text-slate-700 mb-1">Employee</label>
               <select
                 aria-label="Single Entry Employee"
@@ -1493,14 +1516,16 @@ export default function DailyAttendanceView({
                 onChange={(e) => setSingleUniqid(e.target.value)}
                 className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm text-slate-900"
               >
-                {(matrix?.employees || []).map((emp) => (
-                  <option key={emp.uniqid} value={emp.uniqid}>
-                    {emp.uniqid} — {emp.empname}
-                  </option>
-                ))}
+                {(matrix?.employees || [])
+                  .filter((emp) => emp.overtime_enabled || emp.contract_enabled)
+                  .map((emp) => (
+                    <option key={emp.uniqid} value={emp.uniqid}>
+                      {emp.uniqid} — {emp.empname}
+                    </option>
+                  ))}
               </select>
             </div>
-            <div>
+            <div className="w-40">
               <label className="block font-medium text-slate-700 mb-1">Attendance Date</label>
               <input
                 type="date"
@@ -1512,7 +1537,7 @@ export default function DailyAttendanceView({
                 className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm text-slate-900"
               />
             </div>
-            <div>
+            <div className="w-44">
               <label className="block font-medium text-slate-700 mb-1">Attendance Status</label>
               <select
                 aria-label="Attendance Status"
@@ -1530,9 +1555,9 @@ export default function DailyAttendanceView({
                 <option value="WO">WO — Weekly Holiday</option>
               </select>
             </div>
-            <div>
+            <div className="w-24 sm:w-28">
               <label className="block font-medium text-slate-700 mb-1">
-                OT Hours {!canEditOt && singleEntry ? '(Disabled)' : ''}
+                OT Hrs {!canEditOt && singleEntry ? '(Off)' : ''}
               </label>
               <input
                 type="number"
@@ -1544,47 +1569,23 @@ export default function DailyAttendanceView({
                 onChange={(e) =>
                   setSingleEntry((p) => (p ? { ...p, ot_hours: e.target.value } : p))
                 }
-                className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm text-right tabular-nums text-slate-900 disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed"
+                className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm text-right tabular-nums text-slate-900 disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed"
               />
             </div>
+            <button
+              type="submit"
+              disabled={savingEntry || isEntryReadOnly}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
+            >
+              {savingEntry ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <UserCheck className="w-3.5 h-3.5 text-indigo-600" />}
+              {savingEntry ? 'Saving…' : 'Save Day Status / OT'}
+            </button>
           </div>
 
-          {/* Earning Summary Strip */}
           {loadingEntry ? (
             <div className="py-6 text-center text-slate-500">Loading entry…</div>
           ) : singleEntry ? (
             <>
-              {/* Daily Status & OT Save Strip + Quantity-Only 1-31 Monthly Piece-Rate Matrix */}
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-50 border border-slate-200 px-3 py-2">
-                <div className="flex flex-wrap items-center gap-4 text-xs text-slate-600">
-                  <span>
-                    Day Rate:{' '}
-                    <strong className="tabular-nums text-slate-900">
-                      {canViewRates ? fmt2(singleEntry.rate) : '—'}
-                    </strong>
-                  </span>
-                  <span>
-                    Day Earning:{' '}
-                    <strong className="tabular-nums text-slate-900">
-                      {canViewRates ? fmt2(singleComputed.dayEarn) : '—'}
-                    </strong>
-                  </span>
-                  <span>
-                    OT Earning:{' '}
-                    <strong className="tabular-nums text-slate-900">
-                      {canViewRates ? fmt2(singleComputed.otEarn) : '—'}
-                    </strong>
-                  </span>
-                </div>
-                <button
-                  type="submit"
-                  disabled={savingEntry || isEntryReadOnly}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                  {savingEntry ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <UserCheck className="w-3.5 h-3.5 text-indigo-600" />}
-                  {savingEntry ? 'Saving…' : 'Save Day Status / OT'}
-                </button>
-              </div>
 
               {/* Quantity-Only (Qty) 1-31 Monthly Piece-Rate Matrix Grid */}
               <div className="space-y-2.5">
@@ -1621,7 +1622,11 @@ export default function DailyAttendanceView({
                   </div>
                 </div>
 
-                <div className="overflow-x-auto overflow-y-auto max-h-[65vh] rounded-lg border border-slate-200 modern-scroll">
+                <div
+                  tabIndex={0}
+                  onKeyDown={handlePieceContainerKeyDown}
+                  className="overflow-x-auto overflow-y-auto max-h-[65vh] rounded-lg border border-slate-200 modern-scroll focus:outline-none"
+                >
                   {loadingPieceGrid && !pieceGrid ? (
                     <div className="p-8 text-center text-xs text-slate-500">
                       Loading monthly piece-rate matrix…
@@ -1672,13 +1677,23 @@ export default function DailyAttendanceView({
                           return (
                           <tr
                             key={itemRow.job_rate_id}
+                            data-row-index={rIdx}
+                            ref={(el) => {
+                              if (el) pieceRowRefs.current[rIdx] = el;
+                              else delete pieceRowRefs.current[rIdx];
+                            }}
+                            onClick={() => setActivePieceGridRow(rIdx)}
                             className={`transition-colors ${
-                              isPieceRowActive ? KEYBOARD_HIGHLIGHT_ROW_CLASS : 'hover:bg-slate-50/70'
+                              isPieceRowActive
+                                ? 'bg-blue-50/90 ring-2 ring-inset ring-blue-500'
+                                : 'hover:bg-slate-50/70'
                             }`}
                           >
                             <td
                               className={`sticky left-0 z-10 px-2 sm:px-3 py-1.5 border-r border-slate-200 min-w-[135px] sm:min-w-[230px] w-36 sm:w-60 ${
-                                isPieceRowActive ? 'bg-blue-50' : 'bg-white'
+                                isPieceRowActive
+                                  ? 'bg-blue-50 border-l-4 border-l-blue-600'
+                                  : 'bg-white border-l-4 border-l-transparent'
                               }`}
                             >
                               <div className="flex items-center gap-1.5">

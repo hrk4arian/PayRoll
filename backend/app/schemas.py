@@ -35,6 +35,12 @@ class NextCodeResponse(BaseModel):
     uniqid: str
 
 
+class EmployeeJobRateOverride(BaseModel):
+    job_rate_id: int
+    rate_per_piece: MoneyDecimal | None = None
+    sort_order: int = 0
+
+
 class EmployeeListItem(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -174,6 +180,7 @@ class EmployeeRecord(BaseModel):
     overtime_enabled: bool = False
     contract_enabled: bool = False
     allowed_job_rate_ids: list[int] = []
+    allowed_job_rates: list[EmployeeJobRateOverride] = []
     empbankcode: str = ""
     empbankname: str = ""
     empbankadd: str = ""
@@ -182,6 +189,7 @@ class EmployeeRecord(BaseModel):
     overtime_enabled: bool = False
     contract_enabled: bool = False
     allowed_job_rate_ids: list[int] = []
+    allowed_job_rates: list[EmployeeJobRateOverride] = []
 
 
 class SalaryTrnRow(BaseModel):
@@ -307,6 +315,7 @@ class UpsertEmployeeRequest(BaseModel):
     overtime_enabled: bool = False
     contract_enabled: bool = False
     allowed_job_rate_ids: list[int] = []
+    allowed_job_rates: list[EmployeeJobRateOverride] = []
 
 
 class DeleteResponse(BaseModel):
@@ -770,6 +779,7 @@ class JobRatePayload(BaseModel):
 
 class EmployeeJobRatesAssignRequest(BaseModel):
     job_rate_ids: list[int] = []
+    job_rates: list[EmployeeJobRateOverride] = []
     enable_contract_if_assigned: bool = True
 
 
@@ -777,6 +787,7 @@ class EmployeeJobRatesAssignResponse(BaseModel):
     uniqid: str
     contract_enabled: bool
     allowed_job_rate_ids: list[int]
+    allowed_job_rates: list[EmployeeJobRateOverride] = []
 
 
 class ItemMasterItem(BaseModel):
@@ -914,6 +925,7 @@ class PieceWorkMonthlyGridItem(BaseModel):
     operation_name: str
     short_name: str = ""
     rate_per_piece: MoneyDecimal = Decimal("0.00")
+    sort_order: int = 0
     days: dict[str, MoneyDecimal] = {}
     total_qty: MoneyDecimal = Decimal("0.00")
 

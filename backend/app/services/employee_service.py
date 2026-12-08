@@ -33,6 +33,7 @@ from app.schemas import (
     DeleteResponse,
     DepartmentItem,
     EmployeeDetailResponse,
+    EmployeeJobRateOverride,
     EmployeeJobRatesAssignRequest,
     EmployeeJobRatesAssignResponse,
     EmployeeListItem,
@@ -483,6 +484,14 @@ async def ensure_standalone_schema(db: AsyncSession) -> None:
         )
         """,
         "CREATE INDEX IF NOT EXISTS idx_employee_job_rates_uniqid ON employee_job_rates (uniqid)",
+        "ALTER TABLE employee_job_rates ADD COLUMN IF NOT EXISTS sort_order INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE employee_job_rates ADD COLUMN IF NOT EXISTS rate_per_piece NUMERIC(12,2)",
+        """
+        UPDATE employee_job_rates ejr
+        SET rate_per_piece = jrm.rate_per_piece
+        FROM job_rate_master jrm
+        WHERE ejr.job_rate_id = jrm.id AND ejr.rate_per_piece IS NULL
+        """,
         "CREATE INDEX IF NOT EXISTS idx_daily_attendance_month_uniqid ON daily_attendance (month_year, uniqid)",
         """
         CREATE TABLE IF NOT EXISTS daily_piece_work (
@@ -917,15 +926,34 @@ async def fetch_employee_detail(db: AsyncSession, ldgno: int) -> EmployeeDetailR
     if emp_row is None:
         raise AppServiceError(404, f"Employee record {ldgno} not found.")
 
-    allowed_ids = list(
-        (
-            await db.scalars(
-                text("SELECT job_rate_id FROM employee_job_rates WHERE uniqid = :uid ORDER BY job_rate_id ASC"),
-                {"uid": emp_row["uniqid"]},
-            )
-        ).all()
+    allowed_rows = (
+        await db.execute(
+            text(
+                """
+                SELECT ejr.job_rate_id,
+                       ejr.sort_order,
+                       COALESCE(ejr.rate_per_piece, jrm.rate_per_piece, 0.00)::DOUBLE PRECISION AS rate_per_piece
+                FROM employee_job_rates ejr
+                JOIN job_rate_master jrm ON jrm.id = ejr.job_rate_id
+                WHERE ejr.uniqid = :uid
+                ORDER BY ejr.sort_order ASC, ejr.id ASC
+                """
+            ),
+            {"uid": emp_row["uniqid"]},
+        )
+    ).mappings().all()
+    allowed_ids = [int(r["job_rate_id"]) for r in allowed_rows]
+    allowed_rates = [
+        EmployeeJobRateOverride(
+            job_rate_id=int(r["job_rate_id"]),
+            rate_per_piece=round2(Decimal(str(r["rate_per_piece"] or 0))),
+            sort_order=int(r["sort_order"] or 0),
+        )
+        for r in allowed_rows
+    ]
+    employee = EmployeeRecord.model_validate(
+        {**dict(emp_row), "allowed_job_rate_ids": allowed_ids, "allowed_job_rates": allowed_rates}
     )
-    employee = EmployeeRecord.model_validate({**dict(emp_row), "allowed_job_rate_ids": [int(x) for x in allowed_ids]})
 
     cl_loan_raw = await db.scalar(
         text("SELECT COALESCE(ABS(SUM(signed_amt)), 0) FROM voutran WHERE vouldgcd = :ldgno"),
@@ -1333,18 +1361,35 @@ async def upsert_employee(
             text("DELETE FROM employee_job_rates WHERE uniqid = :uid"),
             {"uid": uniqid},
         )
-        if payload.contract_enabled and payload.allowed_job_rate_ids:
-            unique_jr_ids = sorted({int(x) for x in payload.allowed_job_rate_ids if int(x) > 0})
-            for jrid in unique_jr_ids:
+        if payload.contract_enabled and (payload.allowed_job_rates or payload.allowed_job_rate_ids):
+            rate_entries: list[tuple[int, float | None]] = []
+            seen_jr: set[int] = set()
+            if payload.allowed_job_rates is not None:
+                for entry in payload.allowed_job_rates:
+                    jrid = int(entry.job_rate_id)
+                    if jrid > 0 and jrid not in seen_jr:
+                        seen_jr.add(jrid)
+                        r_val = float(round2(entry.rate_per_piece)) if entry.rate_per_piece is not None else None
+                        rate_entries.append((jrid, r_val))
+            else:
+                for x in payload.allowed_job_rate_ids:
+                    jrid = int(x)
+                    if jrid > 0 and jrid not in seen_jr:
+                        seen_jr.add(jrid)
+                        rate_entries.append((jrid, None))
+            for sort_idx, (jrid, rate_override) in enumerate(rate_entries):
                 await db.execute(
                     text(
                         """
-                        INSERT INTO employee_job_rates (uniqid, job_rate_id)
-                        SELECT :uid, id FROM job_rate_master WHERE id = :jrid
-                        ON CONFLICT (uniqid, job_rate_id) DO NOTHING
+                        INSERT INTO employee_job_rates (uniqid, job_rate_id, sort_order, rate_per_piece)
+                        SELECT :uid, id, :sort_order, COALESCE(CAST(:rate_override AS NUMERIC(12,2)), rate_per_piece)
+                        FROM job_rate_master WHERE id = :jrid
+                        ON CONFLICT (uniqid, job_rate_id) DO UPDATE SET
+                            sort_order = EXCLUDED.sort_order,
+                            rate_per_piece = EXCLUDED.rate_per_piece
                         """
                     ),
-                    {"uid": uniqid, "jrid": jrid},
+                    {"uid": uniqid, "jrid": jrid, "sort_order": sort_idx, "rate_override": rate_override},
                 )
 
     return await fetch_employee_detail(db, target_ldgno)
@@ -3247,33 +3292,78 @@ async def assign_employee_job_rates(
     if emp is None:
         raise ServiceError(404, f"Employee '{uid}' not found.")
 
-    clean_ids = sorted({int(i) for i in (payload.job_rate_ids or []) if int(i) > 0})
+    rate_entries: list[tuple[int, float | None]] = []
+    seen_jr: set[int] = set()
+    if payload.job_rates is not None:
+        for entry in payload.job_rates:
+            jrid = int(entry.job_rate_id)
+            if jrid > 0 and jrid not in seen_jr:
+                seen_jr.add(jrid)
+                r_val = float(round2(entry.rate_per_piece)) if entry.rate_per_piece is not None else None
+                rate_entries.append((jrid, r_val))
+    else:
+        for i in (payload.job_rate_ids or []):
+            jrid = int(i)
+            if jrid > 0 and jrid not in seen_jr:
+                seen_jr.add(jrid)
+                rate_entries.append((jrid, None))
+
     await db.execute(text("DELETE FROM employee_job_rates WHERE uniqid = :uid"), {"uid": uid})
-    for jr_id in clean_ids:
+    for sort_idx, (jr_id, rate_override) in enumerate(rate_entries):
         await db.execute(
             text(
                 """
-                INSERT INTO employee_job_rates (uniqid, job_rate_id)
-                VALUES (:uid, :jr_id)
-                ON CONFLICT (uniqid, job_rate_id) DO NOTHING
+                INSERT INTO employee_job_rates (uniqid, job_rate_id, sort_order, rate_per_piece)
+                SELECT :uid, id, :sort_order, COALESCE(CAST(:rate_override AS NUMERIC(12,2)), rate_per_piece)
+                FROM job_rate_master WHERE id = :jr_id
+                ON CONFLICT (uniqid, job_rate_id) DO UPDATE SET
+                    sort_order = EXCLUDED.sort_order,
+                    rate_per_piece = EXCLUDED.rate_per_piece
                 """
             ),
-            {"uid": uid, "jr_id": jr_id},
+            {"uid": uid, "jr_id": jr_id, "sort_order": sort_idx, "rate_override": rate_override},
         )
 
     contract_enabled = bool(emp["contract_enabled"])
-    if payload.enable_contract_if_assigned and len(clean_ids) > 0 and not contract_enabled:
+    if payload.enable_contract_if_assigned and len(rate_entries) > 0 and not contract_enabled:
         await db.execute(
             text("UPDATE empmaster SET contract_enabled = TRUE WHERE ldgno = :ldgno"),
             {"ldgno": int(emp["ldgno"])},
         )
         contract_enabled = True
 
+    saved_rows = (
+        await db.execute(
+            text(
+                """
+                SELECT ejr.job_rate_id,
+                       ejr.sort_order,
+                       COALESCE(ejr.rate_per_piece, jrm.rate_per_piece, 0.00)::DOUBLE PRECISION AS rate_per_piece
+                FROM employee_job_rates ejr
+                JOIN job_rate_master jrm ON jrm.id = ejr.job_rate_id
+                WHERE ejr.uniqid = :uid
+                ORDER BY ejr.sort_order ASC, ejr.id ASC
+                """
+            ),
+            {"uid": uid},
+        )
+    ).mappings().all()
+    saved_ids = [int(r["job_rate_id"]) for r in saved_rows]
+    saved_rates = [
+        EmployeeJobRateOverride(
+            job_rate_id=int(r["job_rate_id"]),
+            rate_per_piece=round2(Decimal(str(r["rate_per_piece"] or 0))),
+            sort_order=int(r["sort_order"] or 0),
+        )
+        for r in saved_rows
+    ]
+
     await db.commit()
     return EmployeeJobRatesAssignResponse(
         uniqid=uid,
         contract_enabled=contract_enabled,
-        allowed_job_rate_ids=clean_ids,
+        allowed_job_rate_ids=saved_ids,
+        allowed_job_rates=saved_rates,
     )
 
 
@@ -3357,7 +3447,7 @@ async def get_attendance_matrix(
     ).mappings().all()
 
     jr_rows = (
-        await db.execute(text("SELECT uniqid, job_rate_id FROM employee_job_rates ORDER BY job_rate_id ASC"))
+        await db.execute(text("SELECT uniqid, job_rate_id FROM employee_job_rates ORDER BY sort_order ASC, id ASC"))
     ).mappings().all()
     jr_by_uid: dict[str, list[int]] = {}
     for jr in jr_rows:
@@ -3782,7 +3872,7 @@ async def get_daily_attendance_entry(
     allowed_ids = list(
         (
             await db.scalars(
-                text("SELECT job_rate_id FROM employee_job_rates WHERE uniqid = :uid ORDER BY job_rate_id ASC"),
+                text("SELECT job_rate_id FROM employee_job_rates WHERE uniqid = :uid ORDER BY sort_order ASC, id ASC"),
                 {"uid": emp["uniqid"]},
             )
         ).all()
@@ -4019,12 +4109,13 @@ async def get_piece_work_monthly_grid(
                     i.item_name,
                     j.operation_name,
                     COALESCE(j.short_name, '') AS short_name,
-                    COALESCE(j.rate_per_piece, 0.00)::DOUBLE PRECISION AS rate_per_piece
+                    COALESCE(ejr.rate_per_piece, j.rate_per_piece, 0.00)::DOUBLE PRECISION AS rate_per_piece,
+                    ejr.sort_order AS sort_order
                 FROM employee_job_rates ejr
                 JOIN job_rate_master j ON j.id = ejr.job_rate_id
                 JOIN item_master i ON i.id = j.item_id
                 WHERE ejr.uniqid = :uid
-                ORDER BY i.item_name ASC, j.operation_name ASC, j.id ASC
+                ORDER BY ejr.sort_order ASC, ejr.id ASC
                 """
             ),
             {"uid": canonical_uid},
@@ -4075,6 +4166,7 @@ async def get_piece_work_monthly_grid(
                 "operation_name": str(pr["operation_name"] or ""),
                 "short_name": str(pr["short_name"] or ""),
                 "rate_per_piece": float(pr["rate_per_piece"] or 0),
+                "sort_order": 1000000 + len(ordered_jr_ids),
             }
             ordered_jr_ids.append(jid)
         day_num = pr["work_date"].day
@@ -4104,6 +4196,7 @@ async def get_piece_work_monthly_grid(
                 operation_name=str(meta.get("operation_name") or ""),
                 short_name=str(meta.get("short_name") or ""),
                 rate_per_piece=round2(Decimal(str(meta.get("rate_per_piece") or 0))),
+                sort_order=int(meta.get("sort_order") or 0),
                 days=days_dict,
                 total_qty=row_total,
             )
@@ -4179,13 +4272,14 @@ async def save_piece_work_monthly_grid(
                         """
                         SELECT j.id AS job_rate_id, j.item_id, i.item_name, j.operation_name,
                                COALESCE(j.short_name, '') AS short_name,
-                               COALESCE(j.rate_per_piece, 0.00)::DOUBLE PRECISION AS rate_per_piece
+                               COALESCE(ejr.rate_per_piece, j.rate_per_piece, 0.00)::DOUBLE PRECISION AS rate_per_piece
                         FROM job_rate_master j
                         JOIN item_master i ON i.id = j.item_id
+                        LEFT JOIN employee_job_rates ejr ON ejr.job_rate_id = j.id AND ejr.uniqid = :uid
                         WHERE j.id = ANY(:ids)
                         """
                     ),
-                    {"ids": jr_ids},
+                    {"ids": jr_ids, "uid": canonical_uid},
                 )
             ).mappings().all()
             jr_map = {int(r["job_rate_id"]): dict(r) for r in jr_rows}
