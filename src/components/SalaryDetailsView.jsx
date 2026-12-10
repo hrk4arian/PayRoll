@@ -91,9 +91,9 @@ export default function SalaryDetailsView({
   });
 
   return (
-    <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+    <div className="flex-1 min-h-0 flex flex-col bg-white rounded-xl border border-slate-200 shadow-xs">
       {/* Header & Controls */}
-      <div className="px-5 py-4 border-b border-slate-200 bg-slate-50/80 flex flex-wrap items-center justify-between gap-3">
+      <div className="shrink-0 px-4 sm:px-5 py-3 sm:py-4 border-b border-slate-200 bg-slate-50/80 rounded-t-xl flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-base font-bold text-slate-900">Monthly Salary Details</h2>
           <p className="text-xs text-slate-500">
@@ -176,7 +176,7 @@ export default function SalaryDetailsView({
 
       {/* Table */}
       {error && (
-        <div className="px-5 py-3 bg-rose-50 border-b border-rose-200 text-xs text-rose-700">
+        <div className="shrink-0 px-5 py-3 bg-rose-50 border-b border-rose-200 text-xs text-rose-700">
           {error}
         </div>
       )}
@@ -184,21 +184,21 @@ export default function SalaryDetailsView({
       <div
         tabIndex={0}
         onKeyDown={salaryNav.handleContainerKeyDown}
-        className="overflow-x-auto overflow-y-auto max-h-[68vh] modern-scroll focus:outline-none"
+        className="flex-1 min-h-0 overflow-auto modern-scroll focus:outline-none"
       >
         <table className="w-full text-left border-collapse text-xs">
-          <thead className="bg-slate-100 border-b border-slate-200 text-slate-700">
+          <thead className="bg-slate-50 text-slate-700">
             <tr>
-              <th className="px-2.5 py-2.5 font-semibold w-10">Sr.</th>
-              <th className="px-2.5 py-2.5 font-semibold w-24">Code</th>
-              <th className="px-2.5 py-2.5 font-semibold min-w-[160px]">Employee Name</th>
-              <th className="px-2.5 py-2.5 font-semibold text-right">P_Day</th>
-              <th className="px-2.5 py-2.5 font-semibold text-right">Gross</th>
-              <th className="px-2.5 py-2.5 font-semibold text-right">P. F.</th>
-              <th className="px-2.5 py-2.5 font-semibold text-right">E.S.I.</th>
-              <th className="px-2.5 py-2.5 font-semibold text-right">P. T.</th>
-              <th className="px-2.5 py-2.5 font-semibold text-right">Net Pay</th>
-              <th className="px-2.5 py-2.5 font-semibold text-right whitespace-nowrap">Actions</th>
+              <th className="sticky top-0 z-20 bg-slate-50 border-b border-slate-200 px-2.5 py-2.5 font-semibold w-10">Sr.</th>
+              <th className="sticky top-0 z-20 bg-slate-50 border-b border-slate-200 px-2.5 py-2.5 font-semibold w-24">Code</th>
+              <th className="sticky top-0 z-20 bg-slate-50 border-b border-slate-200 px-2.5 py-2.5 font-semibold min-w-[160px]">Employee Name</th>
+              <th className="sticky top-0 z-20 bg-slate-50 border-b border-slate-200 px-2.5 py-2.5 font-semibold text-right">P_Day</th>
+              <th className="sticky top-0 z-20 bg-slate-50 border-b border-slate-200 px-2.5 py-2.5 font-semibold text-right">Gross</th>
+              <th className="sticky top-0 z-20 bg-slate-50 border-b border-slate-200 px-2.5 py-2.5 font-semibold text-right">P. F.</th>
+              <th className="sticky top-0 z-20 bg-slate-50 border-b border-slate-200 px-2.5 py-2.5 font-semibold text-right">E.S.I.</th>
+              <th className="sticky top-0 z-20 bg-slate-50 border-b border-slate-200 px-2.5 py-2.5 font-semibold text-right">P. T.</th>
+              <th className="sticky top-0 z-20 bg-slate-50 border-b border-slate-200 px-2.5 py-2.5 font-semibold text-right">Net Pay</th>
+              <th className="sticky top-0 z-20 bg-slate-50 border-b border-slate-200 px-2.5 py-2.5 font-semibold text-right whitespace-nowrap">Actions</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100 bg-white">

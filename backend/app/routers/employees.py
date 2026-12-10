@@ -22,6 +22,9 @@ from app.schemas import (
     CompanyProfileItem,
     CompanyProfileListResponse,
     CompanyProfilePayload,
+    DailyAttendanceDayDetailResponse,
+    DailyAttendanceDayDetailSaveRequest,
+    DailyAttendanceDayDetailSaveResponse,
     DailyAttendanceEntryResponse,
     DailyAttendanceEntrySaveRequest,
     DeleteResponse,
@@ -606,6 +609,23 @@ async def save_daily_attendance_entry_endpoint(
     db: AsyncSession = Depends(get_db),
 ) -> DailyAttendanceEntryResponse:
     return await employee_service.save_daily_attendance_entry(db, payload)
+
+
+@router.get("/attendance/day-detail", response_model=DailyAttendanceDayDetailResponse)
+async def get_daily_attendance_day_detail_endpoint(
+    att_date: date = Query(...),
+    company_id: int | None = Query(default=None),
+    db: AsyncSession = Depends(get_db),
+) -> DailyAttendanceDayDetailResponse:
+    return await employee_service.get_daily_attendance_day_detail(db, att_date=att_date, company_id=company_id)
+
+
+@router.post("/attendance/day-detail", response_model=DailyAttendanceDayDetailSaveResponse)
+async def save_daily_attendance_day_detail_endpoint(
+    payload: DailyAttendanceDayDetailSaveRequest,
+    db: AsyncSession = Depends(get_db),
+) -> DailyAttendanceDayDetailSaveResponse:
+    return await employee_service.save_daily_attendance_day_detail(db, payload)
 
 
 @router.get("/piece-work/monthly-grid", response_model=PieceWorkMonthlyGridResponse)

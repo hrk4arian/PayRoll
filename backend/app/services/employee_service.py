@@ -28,8 +28,13 @@ from app.schemas import (
     CompanyProfileItem,
     CompanyProfileListResponse,
     CompanyProfilePayload,
+    DailyAttendanceDayDetailResponse,
+    DailyAttendanceDayDetailSaveRequest,
+    DailyAttendanceDayDetailSaveResponse,
     DailyAttendanceEntryResponse,
     DailyAttendanceEntrySaveRequest,
+    DayDetailContractItem,
+    DayDetailEmployeeRow,
     DeleteResponse,
     DepartmentItem,
     EmployeeDetailResponse,
@@ -3426,13 +3431,14 @@ async def get_attendance_matrix(
                     COALESCE(e.salarytype, 'FIXED') AS salarytype,
                     COALESCE(e.overtime_enabled, FALSE) AS overtime_enabled,
                     COALESCE(e.contract_enabled, FALSE) AS contract_enabled,
+                    e.resigndt,
                     CASE
                         WHEN UPPER(TRIM(COALESCE(e.salarytype, 'FIXED'))) = 'DAILY WAGES' THEN COALESCE(NULLIF(e.daily_rate, 0.0), e.rate, 0.0)
                         ELSE COALESCE(NULLIF(e.rate, 0.0), COALESCE(e.salaryamt, 0.0) / 26.0)
                     END::DOUBLE PRECISION AS rate
                 FROM empmaster e
                 LEFT JOIN ledger l ON l.ldgno = e.ldgno
-                WHERE e.resigndt IS NULL
+                WHERE (e.resigndt IS NULL OR e.resigndt >= :start_dt)
                   AND (:ot_or_contract = FALSE OR COALESCE(e.overtime_enabled, FALSE) = TRUE OR COALESCE(e.contract_enabled, FALSE) = TRUE)
                   AND (
                       :search = ''
@@ -3442,7 +3448,7 @@ async def get_attendance_matrix(
                 ORDER BY COALESCE(NULLIF(TRIM(e.uniqid), ''), 'EMP-' || LPAD(e.ldgno::TEXT, 4, '0')) ASC
                 """
             ),
-            {"ot_or_contract": bool(overtime_or_contract), "search": search, "like_pat": like_pat},
+            {"start_dt": start_dt, "ot_or_contract": bool(overtime_or_contract), "search": search, "like_pat": like_pat},
         )
     ).mappings().all()
 
@@ -3500,9 +3506,14 @@ async def get_attendance_matrix(
     matrix_rows: list[AttendanceMatrixRow] = []
     for e in emps:
         uid = str(e["uniqid"]).strip()
+        resign_dt = e["resigndt"]
         days_dict: dict[str, str] = {}
         p_cnt = a_cnt = h_cnt = l_cnt = wo_cnt = 0
         for d in range(1, days_in_month + 1):
+            cur_dt = date(yr, mon, d)
+            if resign_dt is not None and cur_dt >= resign_dt:
+                days_dict[str(d)] = ""
+                continue
             rec = saved_map.get((uid, d))
             if rec is not None:
                 st = str(rec["status"] or "")
@@ -3529,6 +3540,7 @@ async def get_attendance_matrix(
                 rate=round2(Decimal(str(e["rate"] or 0))),
                 overtime_enabled=bool(e["overtime_enabled"]),
                 contract_enabled=bool(e["contract_enabled"]),
+                resigndt=resign_dt,
                 allowed_job_rate_ids=jr_by_uid.get(uid, []),
                 days=days_dict,
                 p_count=p_cnt,
@@ -4416,6 +4428,349 @@ async def save_piece_work_monthly_grid(
         saved_count=saved_count,
         grand_total_qty=refreshed.grand_total_qty,
     )
+
+
+async def get_daily_attendance_day_detail(
+    db: AsyncSession,
+    att_date: date,
+    company_id: int | None = None,
+) -> DailyAttendanceDayDetailResponse:
+    is_wed = att_date.weekday() == 2
+    month_start = date(att_date.year, att_date.month, 1)
+
+    emps = (
+        await db.execute(
+            text(
+                """
+                SELECT
+                    e.ldgno::BIGINT AS ldgno,
+                    COALESCE(NULLIF(TRIM(e.uniqid), ''), 'EMP-' || LPAD(e.ldgno::TEXT, 4, '0')) AS uniqid,
+                    COALESCE(NULLIF(TRIM(e.empname), ''), l.ldgname, '') AS empname,
+                    COALESCE(e.salarytype, 'FIXED') AS salarytype,
+                    COALESCE(e.overtime_enabled, FALSE) AS overtime_enabled,
+                    COALESCE(e.contract_enabled, FALSE) AS contract_enabled,
+                    e.resigndt
+                FROM empmaster e
+                LEFT JOIN ledger l ON l.ldgno = e.ldgno
+                WHERE e.resigndt IS NULL OR e.resigndt >= :month_start
+                ORDER BY COALESCE(NULLIF(TRIM(e.uniqid), ''), 'EMP-' || LPAD(e.ldgno::TEXT, 4, '0')) ASC
+                """
+            ),
+            {"month_start": month_start},
+        )
+    ).mappings().all()
+
+    att_rows = (
+        await db.execute(
+            text(
+                """
+                SELECT uniqid, status, COALESCE(ot_hours, 0.00)::DOUBLE PRECISION AS ot_hours
+                FROM daily_attendance
+                WHERE att_date = :att_date
+                """
+            ),
+            {"att_date": att_date},
+        )
+    ).mappings().all()
+    att_map = {str(r["uniqid"]).strip(): r for r in att_rows}
+
+    ejr_rows = (
+        await db.execute(
+            text(
+                """
+                SELECT
+                    ejr.uniqid,
+                    j.id AS job_rate_id,
+                    j.item_id,
+                    i.item_name,
+                    j.operation_name,
+                    COALESCE(j.short_name, '') AS short_name,
+                    COALESCE(ejr.rate_per_piece, j.rate_per_piece, 0.00)::DOUBLE PRECISION AS rate_per_piece,
+                    ejr.sort_order
+                FROM employee_job_rates ejr
+                JOIN job_rate_master j ON j.id = ejr.job_rate_id
+                JOIN item_master i ON i.id = j.item_id
+                ORDER BY ejr.uniqid ASC, ejr.sort_order ASC, ejr.id ASC
+                """
+            )
+        )
+    ).mappings().all()
+    ejr_by_uid: dict[str, list[dict[str, Any]]] = {}
+    for jr in ejr_rows:
+        ejr_by_uid.setdefault(str(jr["uniqid"]).strip(), []).append(dict(jr))
+
+    pw_rows = (
+        await db.execute(
+            text(
+                """
+                SELECT uniqid, job_rate_id, COALESCE(SUM(quantity), 0.00)::DOUBLE PRECISION AS quantity
+                FROM daily_piece_work
+                WHERE work_date = :att_date AND job_rate_id IS NOT NULL
+                GROUP BY uniqid, job_rate_id
+                """
+            ),
+            {"att_date": att_date},
+        )
+    ).mappings().all()
+    pw_map: dict[tuple[str, int], Decimal] = {
+        (str(r["uniqid"]).strip(), int(r["job_rate_id"])): round2(Decimal(str(r["quantity"] or 0)))
+        for r in pw_rows
+    }
+
+    result_emps: list[DayDetailEmployeeRow] = []
+    for e in emps:
+        uid = str(e["uniqid"]).strip()
+        resign_dt = e["resigndt"]
+        is_resigned = resign_dt is not None and att_date >= resign_dt
+        att = att_map.get(uid)
+        if is_resigned:
+            st = ""
+            ot = Decimal("0.00")
+        elif att is not None:
+            st = str(att["status"] or "")
+            ot = round2(Decimal(str(att["ot_hours"] or 0)))
+        else:
+            st = "WO" if is_wed else ""
+            ot = Decimal("0.00")
+
+        contract_items: list[DayDetailContractItem] = []
+        if bool(e["contract_enabled"]):
+            for jr in ejr_by_uid.get(uid, []):
+                jid = int(jr["job_rate_id"])
+                contract_items.append(
+                    DayDetailContractItem(
+                        job_rate_id=jid,
+                        item_id=jr.get("item_id"),
+                        item_name=str(jr["item_name"] or ""),
+                        operation_name=str(jr["operation_name"] or ""),
+                        short_name=str(jr["short_name"] or ""),
+                        rate_per_piece=round2(Decimal(str(jr["rate_per_piece"] or 0))),
+                        sort_order=int(jr.get("sort_order") or 0),
+                        quantity=pw_map.get((uid, jid), Decimal("0.00")),
+                    )
+                )
+
+        result_emps.append(
+            DayDetailEmployeeRow(
+                ldgno=int(e["ldgno"]),
+                uniqid=uid,
+                empname=str(e["empname"] or ""),
+                salarytype=str(e["salarytype"] or "FIXED"),
+                overtime_enabled=bool(e["overtime_enabled"]),
+                contract_enabled=bool(e["contract_enabled"]),
+                resigndt=resign_dt,
+                status=st,
+                ot_hours=ot,
+                contract_items=contract_items,
+            )
+        )
+
+    return DailyAttendanceDayDetailResponse(
+        att_date=att_date,
+        is_wednesday=is_wed,
+        employees=result_emps,
+    )
+
+
+async def save_daily_attendance_day_detail(
+    db: AsyncSession,
+    payload: DailyAttendanceDayDetailSaveRequest,
+) -> DailyAttendanceDayDetailSaveResponse:
+    att_date = payload.att_date
+    m_label = f"{calendar.month_abbr[att_date.month]}-{att_date.year}"
+    saved_count = 0
+
+    async with db.begin():
+        emp_rows = (
+            await db.execute(
+                text(
+                    """
+                    SELECT
+                        COALESCE(NULLIF(TRIM(uniqid), ''), 'EMP-' || LPAD(ldgno::TEXT, 4, '0')) AS uniqid,
+                        COALESCE(overtime_enabled, FALSE) AS overtime_enabled,
+                        COALESCE(contract_enabled, FALSE) AS contract_enabled,
+                        resigndt,
+                        CASE
+                            WHEN UPPER(TRIM(COALESCE(salarytype, 'FIXED'))) = 'DAILY WAGES' THEN COALESCE(NULLIF(daily_rate, 0.0), rate, 0.0)
+                            ELSE COALESCE(NULLIF(rate, 0.0), COALESCE(salaryamt, 0.0) / 26.0)
+                        END::DOUBLE PRECISION AS rate
+                    FROM empmaster
+                    """
+                )
+            )
+        ).mappings().all()
+        emp_map = {str(r["uniqid"]).strip().upper(): r for r in emp_rows}
+
+        jr_rows = (
+            await db.execute(
+                text(
+                    """
+                    SELECT
+                        j.id AS job_rate_id,
+                        j.item_id,
+                        i.item_name,
+                        j.operation_name,
+                        COALESCE(j.short_name, '') AS short_name,
+                        COALESCE(j.rate_per_piece, 0.00)::DOUBLE PRECISION AS master_rate
+                    FROM job_rate_master j
+                    JOIN item_master i ON i.id = j.item_id
+                    """
+                )
+            )
+        ).mappings().all()
+        jr_master_map = {int(r["job_rate_id"]): r for r in jr_rows}
+
+        ejr_override_rows = (
+            await db.execute(
+                text(
+                    """
+                    SELECT uniqid, job_rate_id, rate_per_piece::DOUBLE PRECISION AS rate_per_piece
+                    FROM employee_job_rates
+                    WHERE rate_per_piece IS NOT NULL
+                    """
+                )
+            )
+        ).mappings().all()
+        ejr_rate_map: dict[tuple[str, int], Decimal] = {
+            (str(r["uniqid"]).strip().upper(), int(r["job_rate_id"])): round2(Decimal(str(r["rate_per_piece"])))
+            for r in ejr_override_rows
+        }
+
+        for entry in payload.entries:
+            uid_key = entry.uniqid.strip().upper()
+            emp = emp_map.get(uid_key)
+            if emp is None:
+                continue
+            resign_dt = emp["resigndt"]
+            if resign_dt is not None and att_date >= resign_dt:
+                continue
+
+            canonical_uid = str(emp["uniqid"])
+            rate = round2(Decimal(str(emp["rate"] or 0)))
+            ot_enabled = bool(emp["overtime_enabled"])
+            contract_enabled = bool(emp["contract_enabled"])
+            status = _normalize_att_status(entry.status)
+            ot_hours = round2(entry.ot_hours) if ot_enabled else Decimal("0.00")
+            if ot_hours < 0:
+                ot_hours = Decimal("0.00")
+
+            piece_earning = Decimal("0.00")
+            computed_pieces: list[dict[str, Any]] = []
+            if entry.piece_items is not None and contract_enabled:
+                for p in entry.piece_items:
+                    qty = round2(p.quantity)
+                    if qty <= 0:
+                        continue
+                    meta = jr_master_map.get(int(p.job_rate_id))
+                    if not meta:
+                        continue
+                    rpp = ejr_rate_map.get(
+                        (uid_key, int(p.job_rate_id)),
+                        round2(Decimal(str(meta["master_rate"] or 0))),
+                    )
+                    amt = round2(rpp * qty)
+                    piece_earning = round2(piece_earning + amt)
+                    computed_pieces.append(
+                        {
+                            "item_id": meta["item_id"],
+                            "job_rate_id": int(p.job_rate_id),
+                            "item_name": str(meta["item_name"] or "")[:150] or "Item",
+                            "operation_name": str(meta["operation_name"] or "")[:150] or "Operation",
+                            "short_name": str(meta["short_name"] or "")[:64],
+                            "rate_per_piece": float(rpp),
+                            "quantity": float(qty),
+                            "amount": float(amt),
+                        }
+                    )
+            else:
+                existing_pe = await db.scalar(
+                    text(
+                        """
+                        SELECT COALESCE(SUM(amount), 0.00)::DOUBLE PRECISION
+                        FROM daily_piece_work
+                        WHERE uniqid = :uid AND work_date = :att_date
+                        """
+                    ),
+                    {"uid": canonical_uid, "att_date": att_date},
+                )
+                piece_earning = round2(Decimal(str(existing_pe or 0)))
+
+            if not status and ot_hours == 0 and piece_earning == 0:
+                await db.execute(
+                    text("DELETE FROM daily_piece_work WHERE uniqid = :uid AND work_date = :att_date"),
+                    {"uid": canonical_uid, "att_date": att_date},
+                )
+                await db.execute(
+                    text("DELETE FROM daily_attendance WHERE uniqid = :uid AND att_date = :att_date"),
+                    {"uid": canonical_uid, "att_date": att_date},
+                )
+                saved_count += 1
+                continue
+
+            day_earning, ot_earning = _calc_day_and_ot_earning(status or "P", rate, ot_hours)
+            att_id = await db.scalar(
+                text(
+                    """
+                    INSERT INTO daily_attendance (
+                        company_id, uniqid, att_date, month_year, status, ot_hours,
+                        day_earning, ot_earning, piece_earning, remarks
+                    ) VALUES (
+                        :company_id, :uniqid, :att_date, :month_year, :status, :ot_hours,
+                        :day_earning, :ot_earning, :piece_earning, ''
+                    )
+                    ON CONFLICT (uniqid, att_date) DO UPDATE SET
+                        company_id    = COALESCE(EXCLUDED.company_id, daily_attendance.company_id),
+                        month_year    = EXCLUDED.month_year,
+                        status        = EXCLUDED.status,
+                        ot_hours      = EXCLUDED.ot_hours,
+                        day_earning   = EXCLUDED.day_earning,
+                        ot_earning    = EXCLUDED.ot_earning,
+                        piece_earning = EXCLUDED.piece_earning
+                    RETURNING id
+                    """
+                ),
+                {
+                    "company_id": payload.company_id,
+                    "uniqid": canonical_uid,
+                    "att_date": att_date,
+                    "month_year": m_label,
+                    "status": status,
+                    "ot_hours": float(ot_hours),
+                    "day_earning": float(day_earning),
+                    "ot_earning": float(ot_earning),
+                    "piece_earning": float(piece_earning),
+                },
+            )
+
+            if entry.piece_items is not None and contract_enabled:
+                await db.execute(
+                    text("DELETE FROM daily_piece_work WHERE uniqid = :uid AND work_date = :att_date"),
+                    {"uid": canonical_uid, "att_date": att_date},
+                )
+                for cp in computed_pieces:
+                    await db.execute(
+                        text(
+                            """
+                            INSERT INTO daily_piece_work (
+                                attendance_id, uniqid, work_date, month_year, item_id, job_rate_id,
+                                item_name, operation_name, short_name, rate_per_piece, quantity, amount
+                            ) VALUES (
+                                :attendance_id, :uniqid, :work_date, :month_year, :item_id, :job_rate_id,
+                                :item_name, :operation_name, :short_name, :rate_per_piece, :quantity, :amount
+                            )
+                            """
+                        ),
+                        {
+                            "attendance_id": int(att_id),
+                            "uniqid": canonical_uid,
+                            "work_date": att_date,
+                            "month_year": m_label,
+                            **cp,
+                        },
+                    )
+            saved_count += 1
+
+    return DailyAttendanceDayDetailSaveResponse(att_date=att_date, saved_count=saved_count)
 
 
 async def push_attendance_to_salary_preview(

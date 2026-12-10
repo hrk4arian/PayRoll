@@ -126,6 +126,8 @@ RATE_REDACT_KEYS: set[str] = {
     "grossrate",
     "erate",
     "rate_per_piece",
+    "master_rate",
+    "effective_rate",
     "amount",
     "day_earning",
     "ot_earning",

@@ -378,6 +378,30 @@ export default function App() {
   const [currentUser, setCurrentUser] = useState(null);
   const [changeCredsOpen, setChangeCredsOpen] = useState(false);
   const [userMgmtOpen, setUserMgmtOpen] = useState(false);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const moreMenuRef = useRef(null);
+
+  useEffect(() => {
+    if (!moreMenuOpen) return;
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        setMoreMenuOpen(false);
+      }
+    };
+    const handlePointerOutside = (e) => {
+      if (moreMenuRef.current && !moreMenuRef.current.contains(e.target)) {
+        setMoreMenuOpen(false);
+      }
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    document.addEventListener('mousedown', handlePointerOutside);
+    document.addEventListener('touchstart', handlePointerOutside);
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown);
+      document.removeEventListener('mousedown', handlePointerOutside);
+      document.removeEventListener('touchstart', handlePointerOutside);
+    };
+  }, [moreMenuOpen]);
 
   const isAdmin = Boolean(currentUser?.is_admin);
   const canModify = Boolean(isAdmin || currentUser?.can_modify);
@@ -1624,13 +1648,18 @@ export default function App() {
           <nav
             aria-label="Payroll Dashboard Navigation"
             onClick={(e) => {
-              if (e.target.closest('button') && typeof window !== 'undefined' && window.innerWidth < 768) {
+              if (
+                e.target.closest('button') &&
+                !e.target.closest('[data-more-menu]') &&
+                typeof window !== 'undefined' &&
+                window.innerWidth < 768
+              ) {
                 setSidebarOpen(false);
               }
             }}
-            className="w-60 shrink-0 bg-white border-r border-slate-200 p-3 flex flex-col justify-between gap-4 overflow-y-auto modern-scroll print:hidden"
+            className="w-60 shrink-0 bg-white border-r border-slate-200 p-3 flex flex-col justify-between gap-3 print:hidden"
           >
-            <div className="space-y-4">
+            <div className="flex-1 min-h-0 overflow-y-auto modern-scroll space-y-4">
             <div>
               <div className="px-2.5 py-1.5 flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-slate-400">
                 <LayoutDashboard className="w-3.5 h-3.5" />
@@ -1739,46 +1768,79 @@ export default function App() {
             )}
             </div>
 
-            {/* Bottom-Left User & Admin Controls */}
-            <div className="mt-auto pt-3 border-t border-slate-200 space-y-2 text-xs text-slate-600">
-              <div className="flex items-center justify-between gap-2 px-1">
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-indigo-50 px-2.5 py-1 font-medium text-indigo-800 border border-indigo-200 whitespace-nowrap">
-                  <User className="w-3.5 h-3.5" />
-                  <span>{currentUser.username}</span>
-                  <span className="rounded bg-indigo-600 px-1.5 py-0.5 text-[10px] font-bold text-white uppercase">
-                    {isAdmin ? 'Admin' : 'User'}
-                  </span>
-                </span>
-              </div>
-              <div className="flex flex-wrap items-center gap-1.5">
-                {isAdmin && (
-                  <button
-                    type="button"
-                    onClick={() => setUserMgmtOpen(true)}
-                    title="Manage Users & Rights"
-                    className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 font-semibold text-indigo-700 hover:bg-indigo-100 transition cursor-pointer"
+            {/* Bottom-Left Collapsed More Menu */}
+            <div className="shrink-0 pt-3 border-t border-slate-200 text-xs text-slate-600">
+              <div ref={moreMenuRef} data-more-menu="true" className="relative inline-block">
+                {moreMenuOpen && (
+                  <div
+                    role="menu"
+                    aria-label="Session and admin actions"
+                    className="absolute bottom-full left-0 mb-2 z-50 w-52 rounded-xl border border-slate-200 bg-white p-2 shadow-xl space-y-1.5"
                   >
-                    <UserCog className="w-3.5 h-3.5" />
-                    User Rights
-                  </button>
+                    <div className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg bg-indigo-50 border border-indigo-200">
+                      <span className="inline-flex items-center gap-1.5 text-xs font-medium text-indigo-800 min-w-0">
+                        <User className="w-3.5 h-3.5 shrink-0" />
+                        <span className="truncate">{currentUser.username}</span>
+                      </span>
+                      <span className="rounded bg-indigo-600 px-1.5 py-0.5 text-[10px] font-bold text-white uppercase shrink-0">
+                        {isAdmin ? 'Admin' : 'User'}
+                      </span>
+                    </div>
+                    <div className="border-t border-slate-100 pt-1 space-y-1">
+                      {isAdmin && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setMoreMenuOpen(false);
+                            setUserMgmtOpen(true);
+                          }}
+                          className="w-full flex items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-semibold text-indigo-700 hover:bg-indigo-50 transition cursor-pointer text-left"
+                        >
+                          <UserCog className="w-3.5 h-3.5 shrink-0" />
+                          User Rights
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setMoreMenuOpen(false);
+                          setChangeCredsOpen(true);
+                        }}
+                        className="w-full flex items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 transition cursor-pointer text-left"
+                      >
+                        <KeyRound className="w-3.5 h-3.5 shrink-0" />
+                        Credentials
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setMoreMenuOpen(false);
+                          handleLogout();
+                        }}
+                        className="w-full flex items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-50 transition cursor-pointer text-left"
+                      >
+                        <LogOut className="w-3.5 h-3.5 shrink-0" />
+                        Logout
+                      </button>
+                    </div>
+                  </div>
                 )}
                 <button
                   type="button"
-                  onClick={() => setChangeCredsOpen(true)}
-                  title="Change Username / Password"
-                  className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 font-semibold text-slate-700 hover:bg-slate-50 transition cursor-pointer"
+                  aria-haspopup="menu"
+                  aria-expanded={moreMenuOpen}
+                  onClick={() => setMoreMenuOpen((prev) => !prev)}
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition cursor-pointer touch-manipulation ${
+                    moreMenuOpen
+                      ? 'border-indigo-300 bg-indigo-50 text-indigo-700 shadow-sm'
+                      : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                  }`}
                 >
-                  <KeyRound className="w-3.5 h-3.5" />
-                  Credentials
-                </button>
-                <button
-                  type="button"
-                  onClick={handleLogout}
-                  title="Sign Out"
-                  className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 font-semibold text-rose-700 hover:bg-rose-100 transition cursor-pointer"
-                >
-                  <LogOut className="w-3.5 h-3.5" />
-                  Logout
+                  <Menu className="w-3.5 h-3.5" />
+                  <span>More</span>
                 </button>
               </div>
             </div>
@@ -1802,11 +1864,11 @@ export default function App() {
               />
             </div>
           ) : activeSection === 'salary' ? (
-            <div className="w-full max-w-none px-2 sm:px-3 py-3 space-y-4">
+            <div className="h-[calc(100vh-64px)] flex flex-col overflow-hidden w-full max-w-none px-2 sm:px-3 py-3 gap-3">
               {banner && (
                 <div
                   role="status"
-                  className={`rounded-xl border px-4 py-3 text-xs flex items-center justify-between gap-3 ${
+                  className={`shrink-0 rounded-xl border px-4 py-3 text-xs flex items-center justify-between gap-3 ${
                     banner.type === 'error'
                       ? 'bg-rose-50 border-rose-200 text-rose-800'
                       : banner.type === 'success'
@@ -3244,16 +3306,13 @@ export default function App() {
                         {(hasSelected || mode === 'add') && (
                           <button
                             type="button"
-                            disabled={isFormLocked || !canModify}
                             title={
-                              isFormLocked
-                                ? 'Click Edit to modify Contract Items'
+                              isFormLocked || !canModify
+                                ? 'View assigned Contract Items & Rates (click Edit to modify)'
                                 : 'Manage assigned Contract Items & Rates'
                             }
-                            onClick={() => {
-                              if (!isFormLocked && canModify) setContractModalOpen(true);
-                            }}
-                            className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-indigo-50"
+                            onClick={() => setContractModalOpen(true)}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 transition cursor-pointer"
                           >
                             <Wrench className="w-3.5 h-3.5" />
                             Contract Items ({(form.allowed_job_rate_ids || []).length} selected)
@@ -3904,45 +3963,82 @@ export default function App() {
         </div>
       </div>
 
-      {/* Compact Bottom-Left User & Admin Controls Fallback When Sidebar Collapsed */}
+      {/* Compact Bottom-Left More Menu Fallback When Sidebar Collapsed */}
       {!sidebarOpen && (
-        <footer className="shrink-0 bg-white border-t border-slate-200 px-3 py-2 flex flex-wrap items-center justify-start gap-2 text-xs text-slate-600 print:hidden">
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-indigo-50 px-2.5 py-1 font-medium text-indigo-800 border border-indigo-200 whitespace-nowrap">
-            <User className="w-3.5 h-3.5" />
-            <span>{currentUser.username}</span>
-            <span className="rounded bg-indigo-600 px-1.5 py-0.5 text-[10px] font-bold text-white uppercase">
-              {isAdmin ? 'Admin' : 'User'}
-            </span>
-          </span>
-          {isAdmin && (
+        <footer className="shrink-0 bg-white border-t border-slate-200 px-3 py-2 flex items-center justify-start text-xs text-slate-600 print:hidden">
+          <div ref={moreMenuRef} data-more-menu="true" className="relative inline-block">
+            {moreMenuOpen && (
+              <div
+                role="menu"
+                aria-label="Session and admin actions"
+                className="absolute bottom-full left-0 mb-2 z-50 w-52 rounded-xl border border-slate-200 bg-white p-2 shadow-xl space-y-1.5"
+              >
+                <div className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg bg-indigo-50 border border-indigo-200">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-medium text-indigo-800 min-w-0">
+                    <User className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">{currentUser.username}</span>
+                  </span>
+                  <span className="rounded bg-indigo-600 px-1.5 py-0.5 text-[10px] font-bold text-white uppercase shrink-0">
+                    {isAdmin ? 'Admin' : 'User'}
+                  </span>
+                </div>
+                <div className="border-t border-slate-100 pt-1 space-y-1">
+                  {isAdmin && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        setUserMgmtOpen(true);
+                      }}
+                      className="w-full flex items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-semibold text-indigo-700 hover:bg-indigo-50 transition cursor-pointer text-left"
+                    >
+                      <UserCog className="w-3.5 h-3.5 shrink-0" />
+                      User Rights
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      setChangeCredsOpen(true);
+                    }}
+                    className="w-full flex items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 transition cursor-pointer text-left"
+                  >
+                    <KeyRound className="w-3.5 h-3.5 shrink-0" />
+                    Credentials
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      handleLogout();
+                    }}
+                    className="w-full flex items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-50 transition cursor-pointer text-left"
+                  >
+                    <LogOut className="w-3.5 h-3.5 shrink-0" />
+                    Logout
+                  </button>
+                </div>
+              </div>
+            )}
             <button
               type="button"
-              onClick={() => setUserMgmtOpen(true)}
-              title="Manage Users & Rights"
-              className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 font-semibold text-indigo-700 hover:bg-indigo-100 transition cursor-pointer"
+              aria-haspopup="menu"
+              aria-expanded={moreMenuOpen}
+              onClick={() => setMoreMenuOpen((prev) => !prev)}
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition cursor-pointer touch-manipulation ${
+                moreMenuOpen
+                  ? 'border-indigo-300 bg-indigo-50 text-indigo-700 shadow-sm'
+                  : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+              }`}
             >
-              <UserCog className="w-3.5 h-3.5" />
-              User Rights
+              <Menu className="w-3.5 h-3.5" />
+              <span>More</span>
             </button>
-          )}
-          <button
-            type="button"
-            onClick={() => setChangeCredsOpen(true)}
-            title="Change Username / Password"
-            className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 font-semibold text-slate-700 hover:bg-slate-50 transition cursor-pointer"
-          >
-            <KeyRound className="w-3.5 h-3.5" />
-            Credentials
-          </button>
-          <button
-            type="button"
-            onClick={handleLogout}
-            title="Sign Out"
-            className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 font-semibold text-rose-700 hover:bg-rose-100 transition cursor-pointer"
-          >
-            <LogOut className="w-3.5 h-3.5" />
-            Logout
-          </button>
+          </div>
         </footer>
       )}
 

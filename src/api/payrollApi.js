@@ -491,3 +491,19 @@ export function pushAttendanceToSalaryPreview(payload) {
     body: JSON.stringify(payload),
   });
 }
+
+export function fetchDailyAttendanceDayDetail({ att_date, company_id = null }) {
+  const params = new URLSearchParams({ att_date });
+  if (company_id !== null && company_id !== undefined && company_id !== '') {
+    params.set('company_id', String(company_id));
+  }
+  return requestJson(`${API_BASE}/attendance/day-detail?${params.toString()}`);
+}
+
+export function saveDailyAttendanceDayDetail(payload) {
+  return requestJson(`${API_BASE}/attendance/day-detail`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}

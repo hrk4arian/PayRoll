@@ -822,6 +822,7 @@ class AttendanceMatrixRow(BaseModel):
     rate: MoneyDecimal = Decimal("0.00")
     overtime_enabled: bool = False
     contract_enabled: bool = False
+    resigndt: date | None = None
     allowed_job_rate_ids: list[int] = []
     days: dict[str, str]
     p_count: int = 0
@@ -856,6 +857,59 @@ class AttendanceInitMonthRequest(BaseModel):
 
 class AttendanceInitMonthResponse(BaseModel):
     month_year: str
+    saved_count: int
+
+
+class DayDetailContractItem(BaseModel):
+    job_rate_id: int
+    item_id: int | None = None
+    item_name: str
+    operation_name: str
+    short_name: str = ""
+    rate_per_piece: MoneyDecimal = Decimal("0.00")
+    sort_order: int = 0
+    quantity: MoneyDecimal = Decimal("0.00")
+
+
+class DayDetailEmployeeRow(BaseModel):
+    ldgno: int
+    uniqid: str
+    empname: str
+    salarytype: str = "FIXED"
+    overtime_enabled: bool = False
+    contract_enabled: bool = False
+    resigndt: date | None = None
+    status: str = ""
+    ot_hours: MoneyDecimal = Decimal("0.00")
+    contract_items: list[DayDetailContractItem] = []
+
+
+class DailyAttendanceDayDetailResponse(BaseModel):
+    att_date: date
+    is_wednesday: bool = False
+    employees: list[DayDetailEmployeeRow]
+
+
+class DayDetailPieceSaveItem(BaseModel):
+    job_rate_id: int
+    quantity: MoneyDecimal = Decimal("0.00")
+
+
+class DayDetailEmployeeSaveItem(BaseModel):
+    uniqid: str
+    status: str = ""
+    ot_hours: MoneyDecimal = Decimal("0.00")
+    piece_items: list[DayDetailPieceSaveItem] | None = None
+
+
+class DailyAttendanceDayDetailSaveRequest(BaseModel):
+    att_date: date
+    company_id: int | None = None
+    entries: list[DayDetailEmployeeSaveItem]
+
+
+class DailyAttendanceDayDetailSaveResponse(BaseModel):
+    att_date: date
     saved_count: int
 
 

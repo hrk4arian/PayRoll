@@ -178,9 +178,10 @@ export default function ContractItemsModal({
           inputMode="decimal"
           aria-label={`Rate for ${op.item_name}`}
           disabled={!canModify}
+          readOnly={!canModify}
           value={val}
           onChange={(e) => handleRateChange(op.id, e.target.value)}
-          className="w-20 sm:w-24 rounded-md border border-slate-300 bg-white px-2 py-1 text-right text-xs font-semibold tabular-nums text-slate-900 focus:border-indigo-500 focus:outline-none disabled:bg-slate-100 disabled:text-slate-500"
+          className="w-20 sm:w-24 rounded-md border border-slate-300 bg-white px-2 py-1 text-right text-xs font-semibold tabular-nums text-slate-900 focus:border-indigo-500 focus:outline-none disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed"
         />
       </div>
     );
@@ -298,7 +299,9 @@ export default function ContractItemsModal({
                           disabled={!canModify}
                           checked
                           onChange={(e) => toggleRate(op.id, e.target.checked)}
-                          className="w-4 h-4 rounded border-slate-300 text-indigo-600 cursor-pointer shrink-0"
+                          className={`w-4 h-4 rounded border-slate-300 text-indigo-600 shrink-0 ${
+                            canModify ? 'cursor-pointer' : 'cursor-not-allowed'
+                          }`}
                         />
                         {renderLabel(op)}
                         {renderRateInput(op)}
@@ -347,20 +350,26 @@ export default function ContractItemsModal({
         </div>
 
         {/* Sticky Footer */}
-        <div className="shrink-0 px-4 sm:px-5 py-3 bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-2">
-          <span className="text-[11px] text-slate-500">
-            {isAddMode
-              ? 'Applied to new employee form on Done.'
-              : 'Clicking Done saves order & assignments to PostgreSQL.'}
-          </span>
-          <div className="flex items-center gap-2">
+        <div className="shrink-0 px-4 sm:px-5 py-3 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2">
+          {!canModify ? (
+            <span className="inline-flex items-center rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1 text-[11px] font-medium text-amber-800">
+              View only — click Edit on employee to modify
+            </span>
+          ) : (
+            <span className="text-[11px] text-slate-500">
+              {isAddMode
+                ? 'Applied to new employee form on Done.'
+                : 'Clicking Done saves order & assignments to PostgreSQL.'}
+            </span>
+          )}
+          <div className="flex items-center gap-2 ml-auto">
             <button
               type="button"
               disabled={saving}
               onClick={onClose}
               className="rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
             >
-              Cancel
+              {canModify ? 'Cancel' : 'Close'}
             </button>
             {canModify && (
               <button
